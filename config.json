@@ -1,0 +1,40 @@
+{
+  "kafka": {
+    "bootstrap_servers_host": "localhost:9092",
+    "bootstrap_servers_docker": "kafka:29092",
+    "raw_topic": "traffic-raw",
+    "metrics_topic": "traffic-metrics"
+  },
+  "clickhouse": {
+    "host_url": "http://localhost:8123",
+    "docker_url": "http://clickhouse:8123",
+    "database": "traffic_db",
+    "metrics_table": "window_metrics",
+    "changes_table": "signal_changes"
+  },
+  "spark": {
+    "window_duration": "5 seconds",
+    "watermark_delay": "10 seconds",
+    "trigger_interval": "1 second"
+  },
+  "threshold_control": {
+    "low_queue_max": 3.0,
+    "high_queue_min": 8.0,
+    "queue_threshold": 4.0,
+    "speed_threshold_ms": 4.5,
+    "occupancy_threshold": 25.0,
+    "hysteresis": 1.5,
+    "consecutive_windows": 2,
+    "min_control_gap_sec": 15,
+    "yellow_duration_sec": 3
+  },
+  "experiment": {
+    "max_steps": 1800,
+    "seeds": [42, 100, 2026],
+    "scenarios": [
+      {"name": "S1_Normal", "cfg": "sumo_env/run_s1.sumocfg"},
+      {"name": "S2_Yogun", "cfg": "sumo_env/run_s2.sumocfg"},
+      {"name": "S3_Bozulma", "cfg": "sumo_env/run_s3.sumocfg"}
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+Senaryo,Algoritma,Ort_Bekleme_sn,Ort_Kuyruk,Ort_Seyahat_sn,Throughput_Arac,Ort_Hiz_ms,Toplam_Durus,Uctan_Uca_Gecikme_ms,Islenen_Kayit_Sn,Akis_Surekliligi_Yuzde
+S1_Normal,Fixed-Time (3-Seed Ort.),1405.92,28.07,136.78,435.0,13.61,50521.0,0.0,123.47,100.0
+S1_Normal,Threshold-Based (3-Seed Ort.),249.37,12.62,105.99,659.67,15.88,22714.67,3556.67,122.95,100.0
+S1_Normal,Yuzde_Degisim (%),-82.26%,-55.04%,-22.51%,51.65%,16.68%,-55.04%,-,-0.42%,0.0%
+S2_Yogun,Fixed-Time (3-Seed Ort.),8599.83,89.26,227.99,386.33,5.57,160673.67,0.0,125.62,100.0
+S2_Yogun,Threshold-Based (3-Seed Ort.),8081.8,81.37,212.1,484.0,5.89,146456.67,3657.94,123.66,100.0
+S2_Yogun,Yuzde_Degisim (%),-6.02%,-8.84%,-6.97%,25.28%,5.75%,-8.85%,-,-1.56%,0.0%
+S3_Bozulma,Fixed-Time (3-Seed Ort.),1524.59,28.29,140.38,417.33,13.43,50919.0,0.0,140.76,100.0
+S3_Bozulma,Threshold-Based (3-Seed Ort.),207.17,12.09,103.83,662.0,16.23,21759.0,3650.81,129.34,100.0
+S3_Bozulma,Yuzde_Degisim (%),-86.41%,-57.26%,-26.04%,58.63%,20.85%,-57.27%,-,-8.11%,0.0%
