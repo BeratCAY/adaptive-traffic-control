@@ -1,0 +1,16 @@
+Senaryo,Algoritma,Ort_Bekleme_sn,Ort_Kuyruk,Ort_Seyahat_sn,Throughput_Arac,Ort_Hiz_ms,Toplam_Durus,CO2_kg,Gecikme_ms,Faz_Degisimi
+S1_Normal,Fixed-Time,4699.85,52.31,338.7,647,1.59,7784,327.78,16.325,-
+S1_Normal,Threshold-Based,3171.83,38.39,257.46,884,2.36,7367,261.31,8.266,-
+S2_Yogun,Fixed-Time,14414.89,115.53,743.85,569,0.71,14693,682.11,27.533,-
+S2_Yogun,Threshold-Based,14715.91,113.86,652.78,648,0.82,14274,675.5,51.639,-
+S3_Bozulma,Fixed-Time,6336.45,62.24,360.97,586,1.51,8735,382.41,25.126,-
+S3_Bozulma,Threshold-Based,3461.83,44.38,293.37,919,2.33,8983,304.69,13.932,-
+S1_Normal,MADQN,84.66,3.47,-,-,18.5,-,-,-,219
+S2_Yuksek_Talep,MADQN,2622.31,25.04,-,-,5.98,-,-,-,261
+S3_Serit_Kapanmasi,MADQN,79.43,3.29,-,-,18.66,-,-,-,215
+S1_Normal,QMIX,42.43,3.14,-,-,18.16,-,-,-,256
+S2_Yuksek_Talep,QMIX,2221.21,21.01,-,-,8.59,-,-,-,167
+S3_Serit_Kapanmasi,QMIX,33.0,2.78,-,-,18.66,-,-,-,249
+S1_Normal,MAPPO,68.11,3.47,-,-,17.98,-,-,-,192
+S2_Yuksek_Talep,MAPPO,2747.56,26.79,-,-,5.13,-,-,-,342
+S3_Serit_Kapanmasi,MAPPO,52.5,3.78,-,-,17.67,-,-,-,221
