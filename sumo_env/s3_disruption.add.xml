@@ -1,0 +1,8 @@
+<additional>
+    <!-- 900. ve 2700. saniyeler arasında 1385452246#1 yolunun sağ şeridi kapatılır -->
+    <rerouter id="s3_lane_closure" edges="1385452246#0 217120543 1385452246#1">
+        <interval begin="900" end="2700">
+            <closingLaneReroute id="1385452246#1_0"/>
+        </interval>
+    </rerouter>
+</additional>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!-- generated on 2026-12-07T00:10:44.392394+03:00 by Eclipse SUMO sumo 1.29.0
+-->
+
+<sumoConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/sumoConfiguration.xsd">
+
+    <input>
+        <net-file value="../2026-12-06-23-48-23/osm.net.xml.gz"/>
+    </input>
+
+</sumoConfiguration>
