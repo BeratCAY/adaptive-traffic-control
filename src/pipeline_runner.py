@@ -82,7 +82,7 @@ def analyze_tls_phases(tls_ids):
     return tls_info
 
 
-def run_streaming_simulation(scenario_name="S1_Normal", cfg_file="sumo_env/run_s1.sumocfg", max_steps=1800):
+def run_streaming_simulation(scenario_name="S1_Normal", cfg_file="sumo_env/run_s3.sumocfg", max_steps=1800):
     ensure_topics()
     producer = KafkaProducer(
         bootstrap_servers=KAFKA_BROKER,

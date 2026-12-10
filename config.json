@@ -3,7 +3,8 @@
     "bootstrap_servers_host": "localhost:9092",
     "bootstrap_servers_docker": "kafka:29092",
     "raw_topic": "traffic-raw",
-    "metrics_topic": "traffic-metrics"
+    "metrics_topic": "traffic-metrics",
+    "control_topic": "traffic-control"
   },
   "clickhouse": {
     "host_url": "http://localhost:8123",
@@ -26,7 +27,27 @@
     "hysteresis": 1.5,
     "consecutive_windows": 2,
     "min_control_gap_sec": 15,
-    "yellow_duration_sec": 3
+    "yellow_duration_sec": 3,
+    "signal_plans": {
+      "Plan_A": {
+        "label": "Plan_A (Dusuk)",
+        "green_duration_sec": 15
+      },
+      "Plan_B": {
+        "label": "Plan_B (Orta)",
+        "green_duration_sec": 25
+      },
+      "Plan_C": {
+        "label": "Plan_C (Yuksek)",
+        "green_duration_sec": 40
+      }
+    }
+  },
+  "live_demo": {
+    "use_gui": true,
+    "default_scenario_name": "S3_Bozulma",
+    "default_scenario_cfg": "sumo_env/run_s3.sumocfg",
+    "step_delay_ms": 80
   },
   "experiment": {
     "max_steps": 1800,
