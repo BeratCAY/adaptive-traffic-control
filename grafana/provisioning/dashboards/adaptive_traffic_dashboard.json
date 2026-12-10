@@ -1,0 +1,66 @@
+{
+  "uid": "adaptive-traffic-k1-k4",
+  "title": "Gerçek Zamanlı Adaptif Trafik Kontrol Paneli (K1-K4)",
+  "timezone": "browser",
+  "refresh": "2s",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "id": 1,
+      "type": "bargauge",
+      "title": "1. Kavşakların Anlık Kuyruk Durumu (K1-K4)",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 7 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse-traffic" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 1,
+          "rawSql": "SELECT tls_id AS Kavsak, argMax(avg_queue, window_start) AS Kuyruk FROM traffic_db.window_metrics GROUP BY tls_id ORDER BY tls_id"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "2. Kavşak Bazlı Aktif Sinyal Planı ve Hız",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 7 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse-traffic" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 1,
+          "rawSql": "SELECT tls_id AS Kavsak, argMax(selected_plan, window_start) AS Secili_Plan, round(argMax(avg_speed, window_start), 2) AS Ort_Hiz_ms, round(argMax(avg_occupancy, window_start), 1) AS Doluluk_Yuzde FROM traffic_db.window_metrics GROUP BY tls_id ORDER BY tls_id"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "3. Zaman İçinde Ortalama Kuyruk ve Bekleme Süresi",
+      "gridPos": { "x": 0, "y": 7, "w": 24, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse-traffic" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 0,
+          "rawSql": "SELECT window_start AS time, tls_id, avg_queue AS Kuyruk_Uzunlugu, avg_wait_time AS Bekleme_Suresi FROM traffic_db.window_metrics ORDER BY window_start ASC"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "4. Kontrol Değişiklikleri ve Faz Geçişleri Zaman Çizelgesi",
+      "gridPos": { "x": 0, "y": 15, "w": 24, "h": 7 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse-traffic" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": 1,
+          "rawSql": "SELECT event_time AS Zaman, scenario AS Senaryo, tls_id AS Kavsak, old_phase AS Eski_Faz, new_phase AS Yeni_Faz, plan_label AS Uygulanan_Plan FROM traffic_db.signal_changes ORDER BY event_time DESC LIMIT 30"
+        }
+      ]
+    }
+  ]
+}
