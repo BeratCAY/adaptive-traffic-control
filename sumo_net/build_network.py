@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import urllib.parse
 import urllib.request
 import yaml
 import sumolib
@@ -9,6 +10,11 @@ import sumolib
 def load_config(config_path="config/config.yaml"):
     with open(config_path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
+
+
+def is_valid_osm_xml(raw_bytes):
+    header = raw_bytes[:1000].lower()
+    return b"<osm" in header and b"<html" not in header
 
 
 def download_osm(bbox, output_osm="sumo_net/manhattan.osm"):
@@ -21,24 +27,50 @@ def download_osm(bbox, output_osm="sumo_net/manhattan.osm"):
     );
     out meta;
     """
-    urls = [
-        "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
+    encoded_body = urllib.parse.urlencode({"data": query}).encode("utf-8")
+    headers = {
+        "User-Agent": "AdaptiveTrafficBigDataProject/1.0",
+        "Accept": "application/xml, text/xml, */*",
+    }
+
+    endpoints = [
+        (
+            "https://overpass-api.de/api/interpreter",
+            encoded_body,
+            {**headers, "Content-Type": "application/x-www-form-urlencoded"},
+        ),
+        (
+            f"https://api.openstreetmap.org/api/0.6/map?bbox={min_lon},{min_lat},{max_lon},{max_lat}",
+            None,
+            headers,
+        ),
+        (
+            "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+            encoded_body,
+            {**headers, "Content-Type": "application/x-www-form-urlencoded"},
+        ),
     ]
-    for url in urls:
+
+    for url, body, req_headers in endpoints:
         try:
             print(f"[INFO] OSM verisi indiriliyor: {url}")
-            req = urllib.request.Request(url, data=query.encode("utf-8"))
+            req = urllib.request.Request(url, data=body, headers=req_headers)
             with urllib.request.urlopen(req, timeout=60) as resp:
                 data = resp.read()
+
+            if not is_valid_osm_xml(data):
+                print(f"[WARN] Gecersiz OSM XML yaniti alindi ({url}), sonraki sunucu deneniyor...")
+                continue
+
             os.makedirs(os.path.dirname(output_osm), exist_ok=True)
             with open(output_osm, "wb") as f:
                 f.write(data)
-            print(f"[OK] OSM dosyasi kaydedildi: {output_osm}")
+            print(f"[OK] Gecerli OSM dosyasi kaydedildi: {output_osm} ({len(data)} byte)")
             return output_osm
         except Exception as exc:
             print(f"[WARN] Sunucu hatasi ({url}): {exc}")
-    raise RuntimeError("Overpass API uzerinden OSM haritasi indirilemedi.")
+
+    raise RuntimeError("Hicbir OSM sunucusundan gecerli harita verisi indirilemedi.")
 
 
 def convert_to_sumo_net(osm_file, net_file):
@@ -61,19 +93,30 @@ def convert_to_sumo_net(osm_file, net_file):
     print(f"[OK] SUMO yol agi olusturuldu: {net_file}")
 
 
+def get_tls_y_coord(net, tls):
+    """Birlesik (joinedS_cluster) ve tekil kavsaklarin Y koordinatini guvenli sekilde dondurur."""
+    nodes = tls.getNodes() if hasattr(tls, "getNodes") else []
+    if nodes:
+        return sum(n.getCoord()[1] for n in nodes) / len(nodes)
+    if net.hasNode(tls.getID()):
+        return net.getNode(tls.getID()).getCoord()[1]
+    conns = tls.getConnections()
+    if conns:
+        return conns[0][0].getShape()[-1][1]
+    return 0.0
+
+
 def extract_network_metadata(net_file, metadata_file):
     net = sumolib.net.readNet(net_file)
     tls_list = net.getTrafficLights()
 
-    # En fazla kontrollu baglantiya sahip 3 sinyalize kavsagi sec ve koordinata gore sirala
     ranked_tls = sorted(
         tls_list,
         key=lambda t: len(t.getConnections()),
         reverse=True,
     )[:3]
 
-    # Guneyden kuzeye (K1 -> K2 -> K3) sirala
-    ranked_tls.sort(key=lambda t: net.getNode(t.getID()).getCoord()[1])
+    ranked_tls.sort(key=lambda t: get_tls_y_coord(net, t))
 
     if len(ranked_tls) < 3:
         raise RuntimeError(f"En az 3 sinyalize kavsak bulunamadi (Bulunan: {len(ranked_tls)}).")
@@ -93,15 +136,21 @@ def extract_network_metadata(net_file, metadata_file):
             "controlled_lanes": controlled_lanes,
         }
 
-    # Ag giris ve cikis kenarlarini (fringe edges) belirle
+    normal_edges = [e for e in net.getEdges() if not e.isSpecial()]
+
     entry_edges = [
-        e.getID() for e in net.getEdges()
-        if e.is_fringe(e.getOutgoing()) and len(e.getOutgoing()) > 0
+        e.getID() for e in normal_edges
+        if len(e.getIncoming()) == 0 and len(e.getOutgoing()) > 0
     ]
     exit_edges = [
-        e.getID() for e in net.getEdges()
-        if e.is_fringe(e.getIncoming()) and len(e.getIncoming()) > 0
+        e.getID() for e in normal_edges
+        if len(e.getOutgoing()) == 0 and len(e.getIncoming()) > 0
     ]
+
+    if not entry_edges:
+        entry_edges = [e.getID() for e in normal_edges if len(e.getOutgoing()) > 0]
+    if not exit_edges:
+        exit_edges = [e.getID() for e in normal_edges if len(e.getIncoming()) > 0]
 
     metadata = {
         "intersections": intersections,
@@ -120,6 +169,8 @@ if __name__ == "__main__":
     net_path = cfg["map"]["net_file"]
     meta_path = cfg["map"]["metadata_file"]
 
-    download_osm(cfg["map"]["bbox"], osm_path)
-    convert_to_sumo_net(osm_path, net_path)
+    if not (os.path.exists(osm_path) and os.path.getsize(osm_path) > 10000):
+        download_osm(cfg["map"]["bbox"], osm_path)
+    if not os.path.exists(net_path):
+        convert_to_sumo_net(osm_path, net_path)
     extract_network_metadata(net_path, meta_path)
