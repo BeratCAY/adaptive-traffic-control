@@ -1,0 +1,89 @@
+{
+  "uid": "adaptive-traffic-live",
+  "title": "Gerçek Zamanlı Adaptif Trafik Sinyal Kontrol Paneli",
+  "tags": ["traffic", "sumo", "kafka", "spark", "clickhouse"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "2s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Kavşak Anlık Kuyruk Uzunluğu (K1, K2, K3)",
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 6 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse-traffic" },
+      "targets": [
+        {
+          "rawSql": "SELECT intersection_id, argMax(queue_length, window_end) AS queue FROM traffic_db.intersection_metrics GROUP BY intersection_id ORDER BY intersection_id",
+          "format": 1
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Seçili Aktif Sinyal Planları (K1, K2, K3)",
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 6 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse-traffic" },
+      "targets": [
+        {
+          "rawSql": "SELECT intersection_id AS Kavsak, argMax(density_level, event_time) AS Yogunluk, argMax(new_plan, event_time) AS Aktif_Plan, max(sim_time) AS Son_Guncelleme_Sn FROM traffic_db.signal_plan_changes GROUP BY intersection_id ORDER BY intersection_id",
+          "format": 1
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Ortalama Uçtan Uca Gecikme (ms) & Akış Hızı",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 6 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse-traffic" },
+      "targets": [
+        {
+          "rawSql": "SELECT round(avg(e2e_latency_ms), 2) AS Ort_E2E_Gecikme_ms, round(avg(records_per_sec), 1) AS Kayit_Saniye FROM traffic_db.system_latency_logs",
+          "format": 1
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Kavşak Bazlı Kuyruk Uzunluğu Değişimi",
+      "gridPos": { "x": 0, "y": 6, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse-traffic" },
+      "targets": [
+        {
+          "rawSql": "SELECT window_end AS time, intersection_id, avg(queue_length) AS queue_length FROM traffic_db.intersection_metrics WHERE $__timeFilter(window_end) GROUP BY time, intersection_id ORDER BY time",
+          "format": 0
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Ortalama Bekleme Süresi (sn) — Sabit Zamanlı vs Adaptif",
+      "gridPos": { "x": 12, "y": 6, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse-traffic" },
+      "targets": [
+        {
+          "rawSql": "SELECT window_end AS time, concat(control_mode, '-', intersection_id) AS seri, avg(avg_wait_time) AS wait_sec FROM traffic_db.intersection_metrics WHERE $__timeFilter(window_end) GROUP BY time, seri ORDER BY time",
+          "format": 0
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Kontrol Değişiklikleri Zaman Çizelgesi (Hysteresis & Threshold Kayıtları)",
+      "gridPos": { "x": 0, "y": 14, "w": 24, "h": 8 },
+      "datasource": { "type": "grafana-clickhouse-datasource", "uid": "clickhouse-traffic" },
+      "targets": [
+        {
+          "rawSql": "SELECT event_time AS Zaman, sim_time AS Sim_Sn, scenario AS Senaryo, intersection_id AS Kavsak, previous_plan AS Onceki_Plan, new_plan AS Yeni_Plan, reason AS Tetikleme_Nedeni FROM traffic_db.signal_plan_changes ORDER BY event_time DESC LIMIT 50",
+          "format": 1
+        }
+      ]
+    }
+  ]
+}
