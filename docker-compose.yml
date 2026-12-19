@@ -1,46 +1,54 @@
 services:
-  zookeeper:
-    image: confluentinc/cp-zookeeper:7.5.0
-    container_name: traffic-zookeeper
-    environment:
-      ZOOKEEPER_CLIENT_PORT: 2181
-      ZOOKEEPER_TICK_TIME: 2000
-
   kafka:
-    image: confluentinc/cp-kafka:7.5.0
+    image: apache/kafka:3.7.0
     container_name: traffic-kafka
-    depends_on:
-      - zookeeper
     ports:
       - "9092:9092"
     environment:
-      KAFKA_BROKER_ID: 1
-      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+    networks:
+      - traffic-net
 
   clickhouse:
-    image: clickhouse/clickhouse-server:24.3
+    image: clickhouse/clickhouse-server:24.8
     container_name: traffic-clickhouse
-    environment:
-      CLICKHOUSE_SKIP_USER_SETUP: "1"
     ports:
       - "8123:8123"
       - "9000:9000"
+    environment:
+      CLICKHOUSE_DB: traffic_db
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     volumes:
-      - ./clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql
-    ulimits:
-      nofile:
-        soft: 262144
-        hard: 262144
+      - clickhouse_data:/var/lib/clickhouse
+      - ./clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+    networks:
+      - traffic-net
 
   grafana:
-    image: grafana/grafana:11.1.0
+    image: grafana/grafana:11.2.0
     container_name: traffic-grafana
-    depends_on:
-      - clickhouse
     ports:
       - "3000:3000"
     environment:
@@ -48,24 +56,82 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: admin
       GF_INSTALL_PLUGINS: grafana-clickhouse-datasource
     volumes:
-      - ./grafana/provisioning:/etc/grafana/provisioning
-
-  spark-job:
-    image: apache/spark:3.5.1
-    container_name: traffic-spark
-    user: root
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
     depends_on:
-      - kafka
-      - clickhouse
-    restart: on-failure
+      clickhouse:
+        condition: service_healthy
+    networks:
+      - traffic-net
+
+  spark-processor:
+    build:
+      context: .
+      dockerfile: services/spark_processor/Dockerfile
+    container_name: traffic-spark-processor
+    environment:
+      KAFKA_BROKER: ${KAFKA_BROKER:-kafka:9092}
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-clickhouse}
+      CLICKHOUSE_PORT: ${CLICKHOUSE_PORT:-8123}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-traffic_db}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    networks:
+      - traffic-net
+
+  decision-engine:
+    build:
+      context: .
+      dockerfile: services/decision_engine/Dockerfile
+    container_name: traffic-decision-engine
+    environment:
+      CONTROL_MODE: ${CONTROL_MODE:-adaptive}
+      KAFKA_BROKER: ${KAFKA_BROKER:-kafka:9092}
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-clickhouse}
+      CLICKHOUSE_PORT: ${CLICKHOUSE_PORT:-8123}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-traffic_db}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    networks:
+      - traffic-net
+
+  sumo-bridge:
+    build:
+      context: .
+      dockerfile: services/sumo_bridge/Dockerfile
+    container_name: traffic-sumo-bridge
+    environment:
+      CONTROL_MODE: ${CONTROL_MODE:-adaptive}
+      SCENARIO: ${SCENARIO:-S1}
+      RANDOM_SEED: ${RANDOM_SEED:-42}
+      KAFKA_BROKER: ${KAFKA_BROKER:-kafka:9092}
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-clickhouse}
+      CLICKHOUSE_PORT: ${CLICKHOUSE_PORT:-8123}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-traffic_db}
     volumes:
-      - ./src:/app
-      - ./config.json:/app/config.json
-      - spark-ivy:/root/.ivy2
-    command: >
-      /opt/spark/bin/spark-submit
-      --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1
-      /app/spark_processor.py
+      - ./sumo_net:/app/sumo_net
+    depends_on:
+      kafka:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      spark-processor:
+        condition: service_started
+      decision-engine:
+        condition: service_started
+    networks:
+      - traffic-net
 
 volumes:
-  spark-ivy:
+  clickhouse_data:
+  grafana_data:
+
+networks:
+  traffic-net:
+    driver: bridge

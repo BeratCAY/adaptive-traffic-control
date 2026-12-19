@@ -1,0 +1,83 @@
+map:
+  name: "Midtown_Manhattan_Madison_Ave"
+  # [min_lat, min_lon, max_lat, max_lon]
+  bbox: [40.7538, -73.9792, 40.7572, -73.9745]
+  net_file: "sumo_net/manhattan.net.xml"
+  metadata_file: "sumo_net/network_metadata.json"
+
+scenarios:
+  S1:
+    description: "Normal Trafik (Baz Senaryo)"
+    base_vehicles_per_hour: 750
+    surge_multiplier: 1.0
+    surge_start_sec: 0
+    surge_end_sec: 0
+    disruption_enabled: false
+  S2:
+    description: "Yuksek Yogunluk - Zirve Saat (Talep Artisi)"
+    base_vehicles_per_hour: 800
+    surge_multiplier: 2.3          # 600-2400 sn arasi 2.3 kat talep artisi
+    surge_start_sec: 600
+    surge_end_sec: 2400
+    disruption_enabled: false
+  S3:
+    description: "Bozulma Senaryosu (Kapasite Azalmasi ve Yan Yol Katilimi)"
+    base_vehicles_per_hour: 850
+    surge_multiplier: 1.6
+    surge_start_sec: 900
+    surge_end_sec: 2700
+    disruption_enabled: true       # K2 kavsaginda serit kapanmasi aktif
+    disruption_start_sec: 900
+    disruption_end_sec: 2700
+
+simulation:
+  simulation:
+  step_length_sec: 1.0
+  duration_sec: 3600
+  realtime_step_delay_sec: 0.05   # Canlı akış ve Grafana izlemesi için adım gecikmesi (0.05 sn -> 3600 sn ~ 3 dk)
+  baseline_plan: "MEDIUM"         # Fixed-Time modunda kullanılacak sabit sinyal planı
+  intersections: ["K1", "K2", "K3"]
+
+kafka:
+  bootstrap_servers: "kafka:9092"
+  topics:
+    raw_telemetry: "traffic.raw.telemetry"
+    windowed_metrics: "traffic.windowed.metrics"
+    signal_commands: "traffic.signal.commands"
+
+spark:
+  window_duration: "10 seconds"
+  slide_duration: "5 seconds"
+  watermark_delay: "5 seconds"
+
+decision_engine:
+  consecutive_windows_required: 2     # Ardışık 2 pencerede eşik aşımı şartı
+  min_control_interval_sec: 30        # Sinyal planı değişimi sonrası minimum bekleme
+  hysteresis_ratio: 0.15              # Eşik dönüşünde %15 histerezis payı (kararsızlık önleyici)
+
+  thresholds:
+    medium:
+      queue_length: 6                 # Araç sayısı
+      avg_wait_time: 20.0             # Saniye
+      occupancy: 0.35                 # %35 doluluk
+    high:
+      queue_length: 14
+      avg_wait_time: 45.0
+      occupancy: 0.65
+
+  signal_plans:
+    LOW:
+      plan_id: "PLAN_LOW"
+      main_green_sec: 25
+      side_green_sec: 20
+      yellow_sec: 3
+    MEDIUM:
+      plan_id: "PLAN_MEDIUM"
+      main_green_sec: 40
+      side_green_sec: 20
+      yellow_sec: 3
+    HIGH:
+      plan_id: "PLAN_HIGH"
+      main_green_sec: 60
+      side_green_sec: 15
+      yellow_sec: 3
