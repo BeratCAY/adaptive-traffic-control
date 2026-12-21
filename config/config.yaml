@@ -54,6 +54,19 @@ decision_engine:
   min_control_interval_sec: 30
   hysteresis_ratio: 0.15
 
+  phase_split:
+    rolling_window_sec: 120
+    min_samples_for_split: 30
+    split_blend_alpha: 0.5
+    rebalance_interval_sec: 30
+    min_split_delta_sec: 2.0
+    min_phase_load: 0.5
+    pressure_weights:
+      halting: 2.0
+      vehicle_count: 1.0
+      wait_divisor: 10.0
+      wait_cap: 5.0
+
   thresholds:
     medium:
       queue_length: 4

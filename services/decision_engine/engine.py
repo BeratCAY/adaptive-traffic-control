@@ -29,20 +29,34 @@ def connect_kafka_producer(bootstrap_servers, retries=20):
     raise RuntimeError("Decision Engine Kafka Producer baglanamadi.")
 
 
-def connect_kafka_consumer(bootstrap_servers, topic, retries=20):
+def connect_kafka_consumer(bootstrap_servers, topic, group_id, retries=20):
     for attempt in range(1, retries + 1):
+        consumer = None
         try:
             consumer = KafkaConsumer(
                 topic,
                 bootstrap_servers=bootstrap_servers,
                 value_deserializer=lambda m: json.loads(m.decode("utf-8")),
                 auto_offset_reset="latest",
-                enable_auto_commit=True,
-                group_id="decision-engine-group",
+                enable_auto_commit=False,
+                group_id=group_id,
             )
-            print(f"[OK] Decision Engine Kafka Consumer baglandi: {topic}", flush=True)
+            for _ in range(10):
+                consumer.poll(timeout_ms=300)
+                if consumer.assignment():
+                    consumer.seek_to_end()
+                    break
+            print(
+                f"[OK] Decision Engine Kafka Consumer baglandi: {topic} | group_id={group_id}",
+                flush=True,
+            )
             return consumer
         except Exception as exc:
+            if consumer is not None:
+                try:
+                    consumer.close()
+                except Exception:
+                    pass
             print(f"[WAIT] Kafka Consumer bekleniyor ({attempt}/{retries}): {exc}", flush=True)
             time.sleep(2)
     raise RuntimeError("Decision Engine Kafka Consumer baglanamadi.")
@@ -121,8 +135,13 @@ def main():
     signal_plans = de_cfg["signal_plans"]
     baseline_level = cfg["simulation"].get("baseline_plan", "MEDIUM").upper()
 
+    group_id = (
+        f"decision-engine-{env_scenario or 'ALL'}-{control_mode}-"
+        f"{env_seed if env_seed is not None else 'ALL'}-{int(time.time() * 1000)}"
+    )
+
     producer = connect_kafka_producer(kafka_broker)
-    consumer = connect_kafka_consumer(kafka_broker, windowed_topic)
+    consumer = connect_kafka_consumer(kafka_broker, windowed_topic, group_id)
     ch_client = connect_clickhouse(ch_host, ch_port, ch_db)
 
     state = {}
@@ -218,6 +237,9 @@ def main():
             command_payload = {
                 "event_time": now_utc.isoformat(),
                 "sim_time": sim_time,
+                "scenario": msg_scenario,
+                "control_mode": control_mode,
+                "seed": msg_seed,
                 "intersection_id": k_id,
                 "density_level": new_level,
                 "plan_id": new_plan_id,

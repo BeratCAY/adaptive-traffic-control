@@ -11,10 +11,6 @@ import traci
 import yaml
 from kafka import KafkaConsumer, KafkaProducer
 
-ROLLING_WINDOW_SEC = 120
-MIN_SAMPLES_FOR_SPLIT = 30
-SPLIT_BLEND_ALPHA = 0.5
-
 
 def load_yaml(path):
     with open(path, "r", encoding="utf-8") as f:
@@ -24,6 +20,26 @@ def load_yaml(path):
 def load_json(path):
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def load_split_cfg(cfg):
+    de_cfg = cfg["decision_engine"]
+    ps = de_cfg.get("phase_split", {})
+    pw = ps.get("pressure_weights", {})
+    return {
+        "rolling_window_sec": int(ps.get("rolling_window_sec", 120)),
+        "min_samples_for_split": int(ps.get("min_samples_for_split", 30)),
+        "split_blend_alpha": float(ps.get("split_blend_alpha", 0.5)),
+        "rebalance_interval_sec": float(
+            ps.get("rebalance_interval_sec", de_cfg.get("min_control_interval_sec", 30.0))
+        ),
+        "min_split_delta_sec": float(ps.get("min_split_delta_sec", 2.0)),
+        "min_phase_load": float(ps.get("min_phase_load", 0.5)),
+        "halting_weight": float(pw.get("halting", 2.0)),
+        "vehicle_count_weight": float(pw.get("vehicle_count", 1.0)),
+        "wait_divisor": float(pw.get("wait_divisor", 10.0)),
+        "wait_cap": float(pw.get("wait_cap", 5.0)),
+    }
 
 
 def connect_kafka_producer(bootstrap_servers, retries=15):
@@ -56,7 +72,7 @@ def connect_clickhouse(host, port, database, retries=15):
     raise RuntimeError("ClickHouse baglantisi kurulamadi.")
 
 
-def build_intersection_phase_meta(intersections):
+def build_intersection_phase_meta(intersections, rolling_window_sec=120):
     meta_by_k = {}
     all_lanes = set()
 
@@ -100,21 +116,27 @@ def build_intersection_phase_meta(intersections):
             "lane_phase_count": lane_phase_count,
         }
 
-    lane_history = {lane_id: deque(maxlen=ROLLING_WINDOW_SEC) for lane_id in all_lanes}
+    lane_history = {lane_id: deque(maxlen=rolling_window_sec) for lane_id in all_lanes}
     return meta_by_k, lane_history
 
 
-def update_lane_history(lane_history):
+def update_lane_history(lane_history, split_cfg=None):
+    cfg_w = split_cfg or {}
+    halting_w = float(cfg_w.get("halting_weight", 2.0))
+    veh_w = float(cfg_w.get("vehicle_count_weight", 1.0))
+    wait_div = max(float(cfg_w.get("wait_divisor", 10.0)), 1e-6)
+    wait_cap = float(cfg_w.get("wait_cap", 5.0))
+
     for lane_id, hist in lane_history.items():
         halting = traci.lane.getLastStepHaltingNumber(lane_id)
         veh_count = traci.lane.getLastStepVehicleNumber(lane_id)
         wait_sec = traci.lane.getWaitingTime(lane_id)
         avg_lane_wait = (wait_sec / veh_count) if veh_count > 0 else 0.0
-        pressure = halting * 2.0 + veh_count * 1.0 + min(avg_lane_wait / 10.0, 5.0)
+        pressure = halting * halting_w + veh_count * veh_w + min(avg_lane_wait / wait_div, wait_cap)
         hist.append(pressure)
 
 
-def compute_phase_loads(phase_meta, lane_history):
+def compute_phase_loads(phase_meta, lane_history, min_samples=30, min_phase_load=0.5):
     green_indices = phase_meta["green_indices"]
     phase_lanes = phase_meta["phase_lanes"]
     lane_phase_count = phase_meta["lane_phase_count"]
@@ -123,9 +145,9 @@ def compute_phase_loads(phase_meta, lane_history):
     for idx in green_indices:
         lanes = phase_lanes[idx]
         if not lanes:
-            phase_loads[idx] = 0.5
+            phase_loads[idx] = min_phase_load
             continue
-        if any(len(lane_history[l]) < MIN_SAMPLES_FOR_SPLIT for l in lanes):
+        if any(len(lane_history[l]) < min_samples for l in lanes):
             return None
 
         lane_scores = []
@@ -135,13 +157,20 @@ def compute_phase_loads(phase_meta, lane_history):
             share = 1.0 / max(lane_phase_count.get(lane_id, 1), 1)
             lane_scores.append(avg_pressure * share)
 
-        # Webster kritik serit ilkesi: 120s kayan ortalamanin en yuklu seridi
-        phase_loads[idx] = max(0.5, max(lane_scores))
+        # Webster kritik serit ilkesi: kayan pencere ortalamasinin en yuklu seridi
+        phase_loads[idx] = max(min_phase_load, max(lane_scores))
 
     return phase_loads
 
 
-def allocate_green_durations(green_indices, plan_cfg, phase_loads=None, adaptive_split=True, prev_alloc=None):
+def allocate_green_durations(
+    green_indices,
+    plan_cfg,
+    phase_loads=None,
+    adaptive_split=True,
+    prev_alloc=None,
+    split_blend_alpha=0.5,
+):
     n = len(green_indices)
     if n == 0:
         return {}
@@ -203,7 +232,7 @@ def allocate_green_durations(green_indices, plan_cfg, phase_loads=None, adaptive
         and all(min_green - 0.5 <= prev_alloc[i] <= max_green + 0.5 for i in green_indices)
     ):
         for i in green_indices:
-            alloc_f[i] = (1.0 - SPLIT_BLEND_ALPHA) * prev_alloc[i] + SPLIT_BLEND_ALPHA * alloc_f[i]
+            alloc_f[i] = (1.0 - split_blend_alpha) * prev_alloc[i] + split_blend_alpha * alloc_f[i]
 
     min_i = int(round(min_green))
     max_i = int(round(max_green))
@@ -243,10 +272,17 @@ def apply_signal_plan_to_tls(
     lane_history=None,
     adaptive_split=False,
     force_update=True,
+    split_cfg=None,
 ):
     logics = traci.trafficlight.getAllProgramLogics(tls_id)
     if not logics:
         return False, {}
+
+    s_cfg = split_cfg or {}
+    min_samples = int(s_cfg.get("min_samples_for_split", 30))
+    min_phase_load = float(s_cfg.get("min_phase_load", 0.5))
+    split_blend_alpha = float(s_cfg.get("split_blend_alpha", 0.5))
+    min_split_delta = float(s_cfg.get("min_split_delta_sec", 2.0))
 
     logic = logics[0]
     if phase_meta is not None:
@@ -267,7 +303,12 @@ def apply_signal_plan_to_tls(
 
     phase_loads = None
     if adaptive_split and phase_meta is not None and lane_history is not None:
-        phase_loads = compute_phase_loads(phase_meta, lane_history)
+        phase_loads = compute_phase_loads(
+            phase_meta,
+            lane_history,
+            min_samples=min_samples,
+            min_phase_load=min_phase_load,
+        )
 
     current_durs = {idx: float(logic.phases[idx].duration) for idx in green_indices}
     prev_alloc = None if force_update else current_durs
@@ -277,6 +318,7 @@ def apply_signal_plan_to_tls(
         phase_loads=phase_loads,
         adaptive_split=adaptive_split,
         prev_alloc=prev_alloc,
+        split_blend_alpha=split_blend_alpha,
     )
     yellow_dur = float(plan_cfg["yellow_sec"])
 
@@ -286,7 +328,7 @@ def apply_signal_plan_to_tls(
     for idx in yellow_indices:
         max_diff = max(max_diff, abs(logic.phases[idx].duration - yellow_dur))
 
-    if not force_update and max_diff < 2.0:
+    if not force_update and max_diff < min_split_delta:
         return False, {}
 
     sim_now = traci.simulation.getTime()
@@ -315,23 +357,38 @@ def apply_signal_plan_to_tls(
     return True, split_summary
 
 
-def start_command_listener(bootstrap_servers, topic, cmd_queue, stop_event):
-    consumer = KafkaConsumer(
-        topic,
-        bootstrap_servers=bootstrap_servers,
-        value_deserializer=lambda m: json.loads(m.decode("utf-8")),
-        auto_offset_reset="latest",
-        enable_auto_commit=True,
-        group_id="sumo-bridge-actuator-group",
-        consumer_timeout_ms=500,
-    )
-    print(f"[OK] Sinyal komut dinleyicisi aktif: {topic}", flush=True)
-    while not stop_event.is_set():
-        for msg in consumer:
+def start_command_listener(bootstrap_servers, topic, cmd_queue, stop_event, group_id, ready_event):
+    consumer = None
+    try:
+        consumer = KafkaConsumer(
+            topic,
+            bootstrap_servers=bootstrap_servers,
+            value_deserializer=lambda m: json.loads(m.decode("utf-8")),
+            auto_offset_reset="latest",
+            enable_auto_commit=False,
+            group_id=group_id,
+            consumer_timeout_ms=500,
+        )
+        for _ in range(10):
             if stop_event.is_set():
                 break
-            cmd_queue.put(msg.value)
-    consumer.close()
+            consumer.poll(timeout_ms=300)
+            if consumer.assignment():
+                consumer.seek_to_end()
+                break
+        ready_event.set()
+        print(f"[OK] Sinyal komut dinleyicisi aktif: {topic} | group_id={group_id}", flush=True)
+        while not stop_event.is_set():
+            for msg in consumer:
+                if stop_event.is_set():
+                    break
+                cmd_queue.put(msg.value)
+    except Exception as exc:
+        print(f"[ERR] Sinyal komut dinleyicisi hatasi: {exc}", flush=True)
+    finally:
+        ready_event.set()
+        if consumer is not None:
+            consumer.close()
 
 
 def main():
@@ -351,8 +408,9 @@ def main():
     duration_sec = int(cfg["simulation"]["duration_sec"])
     step_delay = float(cfg["simulation"].get("realtime_step_delay_sec", 0.05))
     baseline_level = cfg["simulation"].get("baseline_plan", "MEDIUM").upper()
-    rebalance_interval = float(cfg["decision_engine"].get("min_control_interval_sec", 30.0))
     plans_cfg = cfg["decision_engine"]["signal_plans"]
+    split_cfg = load_split_cfg(cfg)
+    rebalance_interval = split_cfg["rebalance_interval_sec"]
 
     producer = connect_kafka_producer(kafka_broker)
     ch_client = connect_clickhouse(ch_host, ch_port, ch_db)
@@ -369,7 +427,10 @@ def main():
     print(f"[OK] SUMO simulasyonu basladi: {sumocfg_path} | Mod: {control_mode}", flush=True)
 
     intersections = metadata["intersections"]
-    phase_meta_by_k, lane_history = build_intersection_phase_meta(intersections)
+    phase_meta_by_k, lane_history = build_intersection_phase_meta(
+        intersections,
+        rolling_window_sec=split_cfg["rolling_window_sec"],
+    )
     active_plan_levels = {}
     active_plans = {}
     last_rebalance_sim = {}
@@ -384,6 +445,7 @@ def main():
             lane_history=lane_history,
             adaptive_split=False,
             force_update=True,
+            split_cfg=split_cfg,
         )
         active_plan_levels[k_id] = baseline_level
         active_plans[k_id] = plans_cfg[baseline_level]["plan_id"]
@@ -391,13 +453,16 @@ def main():
 
     cmd_queue = queue.Queue()
     stop_event = threading.Event()
+    listener_ready = threading.Event()
     if control_mode == "adaptive":
+        listener_group_id = f"sumo-bridge-{scenario}-{control_mode}-{seed}-{int(time.time() * 1000)}"
         listener_thread = threading.Thread(
             target=start_command_listener,
-            args=(kafka_broker, cmd_topic, cmd_queue, stop_event),
+            args=(kafka_broker, cmd_topic, cmd_queue, stop_event, listener_group_id, listener_ready),
             daemon=True,
         )
         listener_thread.start()
+        listener_ready.wait(timeout=5.0)
 
     delivery_lock = threading.Lock()
     acked_records = 0
@@ -421,6 +486,7 @@ def main():
     throughput_total = 0
     stop_count_total = 0
     run_start_wall = time.monotonic()
+    run_start_epoch_ms = time.time() * 1000.0
 
     try:
         while step < duration_sec and traci.simulation.getMinExpectedNumber() > 0:
@@ -430,7 +496,7 @@ def main():
             emitted_at_ms = time.time() * 1000.0
 
             if control_mode == "adaptive":
-                update_lane_history(lane_history)
+                update_lane_history(lane_history, split_cfg=split_cfg)
 
             for vid in traci.simulation.getDepartedIDList():
                 depart_times[vid] = sim_time
@@ -438,9 +504,34 @@ def main():
             if control_mode == "adaptive":
                 while not cmd_queue.empty():
                     cmd = cmd_queue.get_nowait()
+                    cmd_scenario = str(cmd.get("scenario", "")).upper()
+                    cmd_mode = str(cmd.get("control_mode", "")).lower()
+                    cmd_seed_raw = cmd.get("seed")
+                    try:
+                        cmd_seed = int(cmd_seed_raw) if cmd_seed_raw is not None else None
+                    except (TypeError, ValueError):
+                        cmd_seed = None
+                    try:
+                        source_emitted_ms = float(cmd.get("source_emitted_at_ms", 0.0))
+                    except (TypeError, ValueError):
+                        source_emitted_ms = 0.0
+
+                    if (
+                        cmd_scenario != scenario
+                        or cmd_mode != control_mode
+                        or cmd_seed != seed
+                        or source_emitted_ms < run_start_epoch_ms
+                    ):
+                        print(
+                            f"[SKIP-STALE] t={int(sim_time)}s | cmd=({cmd_scenario},{cmd_mode},s{cmd_seed}) "
+                            f"beklenen=({scenario},{control_mode},s{seed}) | "
+                            f"src_delta={(run_start_epoch_ms - source_emitted_ms) / 1000.0:.1f}s",
+                            flush=True,
+                        )
+                        continue
+
                     target_k = cmd.get("intersection_id")
                     density_level = cmd.get("density_level", "MEDIUM").upper()
-                    source_emitted_ms = float(cmd.get("source_emitted_at_ms", emitted_at_ms))
 
                     if target_k in intersections and density_level in plans_cfg:
                         tls_id = intersections[target_k]["tls_id"]
@@ -452,6 +543,7 @@ def main():
                             lane_history=lane_history,
                             adaptive_split=True,
                             force_update=True,
+                            split_cfg=split_cfg,
                         )
                         if applied:
                             active_plan_levels[target_k] = density_level
@@ -498,6 +590,7 @@ def main():
                             lane_history=lane_history,
                             adaptive_split=True,
                             force_update=False,
+                            split_cfg=split_cfg,
                         )
                         last_rebalance_sim[k_id] = sim_time
                         if applied:
