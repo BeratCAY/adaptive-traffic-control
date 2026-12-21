@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 import clickhouse_connect
 import yaml
 from kafka import KafkaProducer
+from kafka.admin import KafkaAdminClient, NewTopic
+from kafka.errors import TopicAlreadyExistsError
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import avg, col, from_json, max as spark_max, sum as spark_sum, to_timestamp, window
 from pyspark.sql.types import DoubleType, IntegerType, StringType, StructField, StructType
@@ -16,6 +18,36 @@ def load_yaml(path):
         return yaml.safe_load(f)
 
 
+def ensure_kafka_topics(bootstrap_servers, topics, retries=20):
+    for attempt in range(1, retries + 1):
+        admin = None
+        try:
+            admin = KafkaAdminClient(bootstrap_servers=bootstrap_servers)
+            existing = set(admin.list_topics())
+            to_create = [
+                NewTopic(name=t, num_partitions=1, replication_factor=1)
+                for t in topics
+                if t not in existing
+            ]
+            if to_create:
+                try:
+                    admin.create_topics(new_topics=to_create, validate_only=False)
+                except TopicAlreadyExistsError:
+                    pass
+            print(f"[OK] Kafka topic'leri hazir: {topics}", flush=True)
+            return
+        except Exception as exc:
+            print(f"[WAIT] Kafka topic hazirlaniyor ({attempt}/{retries}): {exc}", flush=True)
+            time.sleep(2)
+        finally:
+            if admin is not None:
+                try:
+                    admin.close()
+                except Exception:
+                    pass
+    raise RuntimeError("Kafka topic'leri olusturulamadi.")
+
+
 def connect_kafka_producer(bootstrap_servers, retries=20):
     for attempt in range(1, retries + 1):
         try:
@@ -24,10 +56,10 @@ def connect_kafka_producer(bootstrap_servers, retries=20):
                 value_serializer=lambda v: json.dumps(v).encode("utf-8"),
                 acks="all",
             )
-            print(f"[OK] Spark Kafka Producer baglandi: {bootstrap_servers}")
+            print(f"[OK] Spark Kafka Producer baglandi: {bootstrap_servers}", flush=True)
             return producer
         except Exception as exc:
-            print(f"[WAIT] Kafka bekleniyor ({attempt}/{retries}): {exc}")
+            print(f"[WAIT] Kafka bekleniyor ({attempt}/{retries}): {exc}", flush=True)
             time.sleep(2)
     raise RuntimeError("Spark servisi Kafka'ya baglanamadi.")
 
@@ -37,10 +69,10 @@ def connect_clickhouse(host, port, database, retries=20):
         try:
             client = clickhouse_connect.get_client(host=host, port=port, database=database)
             client.command("SELECT 1")
-            print(f"[OK] Spark ClickHouse baglandi: {host}:{port}/{database}")
+            print(f"[OK] Spark ClickHouse baglandi: {host}:{port}/{database}", flush=True)
             return client
         except Exception as exc:
-            print(f"[WAIT] ClickHouse bekleniyor ({attempt}/{retries}): {exc}")
+            print(f"[WAIT] ClickHouse bekleniyor ({attempt}/{retries}): {exc}", flush=True)
             time.sleep(2)
     raise RuntimeError("Spark servisi ClickHouse'a baglanamadi.")
 
@@ -55,10 +87,12 @@ def main():
 
     raw_topic = cfg["kafka"]["topics"]["raw_telemetry"]
     windowed_topic = cfg["kafka"]["topics"]["windowed_metrics"]
+    cmd_topic = cfg["kafka"]["topics"]["signal_commands"]
     window_duration = cfg["spark"]["window_duration"]
     slide_duration = cfg["spark"]["slide_duration"]
     watermark_delay = cfg["spark"]["watermark_delay"]
 
+    ensure_kafka_topics(kafka_broker, [raw_topic, windowed_topic, cmd_topic])
     producer = connect_kafka_producer(kafka_broker)
     ch_client = connect_clickhouse(ch_host, ch_port, ch_db)
 
@@ -178,10 +212,8 @@ def main():
                 "source_emitted_at_ms": float(r["source_emitted_at_ms"] or (time.time() * 1000.0)),
             }
 
-            # 1. Karar servisi icin Kafka metrik topic'ine yayinla
             producer.send(windowed_topic, value=metric_msg)
 
-            # 2. ClickHouse analitik tablosu icin satir hazirla
             ch_rows.append([
                 now_utc,
                 w_start,
@@ -220,14 +252,14 @@ def main():
         )
 
     query = (
-        windowed_df.writeStream.outputMode("update")
+        windowed_df.writeStream.outputMode("append")
         .foreachBatch(write_batch_outputs)
         .option("checkpointLocation", "/tmp/spark_checkpoints/traffic_metrics")
-        .trigger(processingTime="2 seconds")
+        .trigger(processingTime="3 seconds")
         .start()
     )
 
-    print("[OK] Spark Structured Streaming pencere analizi baslatildi.")
+    print("[OK] Spark Structured Streaming pencere analizi baslatildi (append mode).", flush=True)
     query.awaitTermination()
 
 

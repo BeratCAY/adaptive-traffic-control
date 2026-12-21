@@ -21,10 +21,10 @@ def connect_kafka_producer(bootstrap_servers, retries=20):
                 value_serializer=lambda v: json.dumps(v).encode("utf-8"),
                 acks="all",
             )
-            print(f"[OK] Decision Engine Kafka Producer baglandi: {bootstrap_servers}")
+            print(f"[OK] Decision Engine Kafka Producer baglandi: {bootstrap_servers}", flush=True)
             return producer
         except Exception as exc:
-            print(f"[WAIT] Kafka Producer bekleniyor ({attempt}/{retries}): {exc}")
+            print(f"[WAIT] Kafka Producer bekleniyor ({attempt}/{retries}): {exc}", flush=True)
             time.sleep(2)
     raise RuntimeError("Decision Engine Kafka Producer baglanamadi.")
 
@@ -40,10 +40,10 @@ def connect_kafka_consumer(bootstrap_servers, topic, retries=20):
                 enable_auto_commit=True,
                 group_id="decision-engine-group",
             )
-            print(f"[OK] Decision Engine Kafka Consumer baglandi: {topic}")
+            print(f"[OK] Decision Engine Kafka Consumer baglandi: {topic}", flush=True)
             return consumer
         except Exception as exc:
-            print(f"[WAIT] Kafka Consumer bekleniyor ({attempt}/{retries}): {exc}")
+            print(f"[WAIT] Kafka Consumer bekleniyor ({attempt}/{retries}): {exc}", flush=True)
             time.sleep(2)
     raise RuntimeError("Decision Engine Kafka Consumer baglanamadi.")
 
@@ -53,19 +53,15 @@ def connect_clickhouse(host, port, database, retries=20):
         try:
             client = clickhouse_connect.get_client(host=host, port=port, database=database)
             client.command("SELECT 1")
-            print(f"[OK] Decision Engine ClickHouse baglandi: {host}:{port}/{database}")
+            print(f"[OK] Decision Engine ClickHouse baglandi: {host}:{port}/{database}", flush=True)
             return client
         except Exception as exc:
-            print(f"[WAIT] ClickHouse bekleniyor ({attempt}/{retries}): {exc}")
+            print(f"[WAIT] ClickHouse bekleniyor ({attempt}/{retries}): {exc}", flush=True)
             time.sleep(2)
     raise RuntimeError("Decision Engine ClickHouse baglanamadi.")
 
 
 def evaluate_density_with_hysteresis(metrics, current_level, thresholds, hysteresis_ratio):
-    """
-    Mevcut yogunluk seviyesine gore asimetrik esik (hysteresis) uygular.
-    Yukari cikista tam esik (1.0), asagi iniste (1.0 - hysteresis_ratio) kullanilir.
-    """
     q = metrics["queue_length"]
     w = metrics["avg_wait_time"]
     o = metrics["occupancy"]
@@ -105,6 +101,10 @@ def main():
     cfg = load_yaml("/app/config/config.yaml")
 
     control_mode = os.getenv("CONTROL_MODE", "adaptive").lower()
+    env_scenario = os.getenv("SCENARIO", "").strip().upper()
+    env_seed_raw = os.getenv("RANDOM_SEED", "").strip()
+    env_seed = int(env_seed_raw) if env_seed_raw else None
+
     kafka_broker = os.getenv("KAFKA_BROKER", cfg["kafka"]["bootstrap_servers"])
     ch_host = os.getenv("CLICKHOUSE_HOST", "clickhouse")
     ch_port = int(os.getenv("CLICKHOUSE_PORT", "8123"))
@@ -125,42 +125,63 @@ def main():
     consumer = connect_kafka_consumer(kafka_broker, windowed_topic)
     ch_client = connect_clickhouse(ch_host, ch_port, ch_db)
 
-    # Her kavsak icin durum izleme tablosu
     state = {}
 
-    print(f"[OK] Decision Engine hazir | Mod: {control_mode} | Hysteresis: %{int(hysteresis_ratio * 100)}")
+    print(
+        f"[OK] Decision Engine hazir | Mod: {control_mode} | SenaryoFiltre: {env_scenario or 'ALL'} "
+        f"| SeedFiltre: {env_seed if env_seed is not None else 'ALL'} | Hysteresis: %{int(hysteresis_ratio * 100)}",
+        flush=True,
+    )
 
     for message in consumer:
         msg = message.value
         k_id = msg.get("intersection_id")
-        if not k_id:
+        if not k_id or control_mode != "adaptive":
             continue
 
-        # Fixed-time modunda karar komutu uretilmez
-        if control_mode != "adaptive":
+        msg_mode = str(msg.get("control_mode", control_mode)).lower()
+        msg_scenario = str(msg.get("scenario", "S1")).upper()
+        msg_seed = int(msg.get("seed", 42))
+
+        if msg_mode != control_mode:
+            continue
+        if env_scenario and msg_scenario != env_scenario:
+            continue
+        if env_seed is not None and msg_seed != env_seed:
             continue
 
+        run_key = (msg_scenario, msg_mode, msg_seed)
         sim_time = float(msg.get("sim_time", 0.0))
-        window_key = (msg.get("window_start"), msg.get("window_end"))
+        window_end = str(msg.get("window_end", ""))
 
         if k_id not in state:
             state[k_id] = {
+                "run_key": run_key,
                 "current_level": baseline_level,
                 "candidate_level": None,
                 "consecutive_count": 0,
-                "last_window_key": None,
+                "last_window_end": "",
+                "max_sim_time": -1.0,
                 "last_change_sim_time": -min_interval_sec,
             }
 
         st = state[k_id]
 
-        # Yeni simulasyon kosusunda zaman sifirlandiysa durumu sifirla
-        if sim_time < st["last_change_sim_time"]:
+        if run_key != st["run_key"] or sim_time < st["max_sim_time"] - 120.0:
+            st["run_key"] = run_key
             st["current_level"] = baseline_level
             st["candidate_level"] = None
             st["consecutive_count"] = 0
-            st["last_window_key"] = None
+            st["last_window_end"] = ""
+            st["max_sim_time"] = -1.0
             st["last_change_sim_time"] = -min_interval_sec
+
+        if window_end and st["last_window_end"] and window_end <= st["last_window_end"]:
+            continue
+
+        st["last_window_end"] = window_end
+        if sim_time > st["max_sim_time"]:
+            st["max_sim_time"] = sim_time
 
         evaluated_level, reason = evaluate_density_with_hysteresis(
             msg,
@@ -169,19 +190,11 @@ def main():
             hysteresis_ratio,
         )
 
-        # Ayni pencerenin ara guncellemesi ise ardisik sayaci sisirme
-        if window_key != st["last_window_key"]:
-            st["last_window_key"] = window_key
-            if evaluated_level == st["candidate_level"]:
-                st["consecutive_count"] += 1
-            else:
-                st["candidate_level"] = evaluated_level
-                st["consecutive_count"] = 1
+        if evaluated_level == st["candidate_level"]:
+            st["consecutive_count"] += 1
         else:
-            # Ayni pencere icinde aday degistiyse guncelle
-            if evaluated_level != st["candidate_level"]:
-                st["candidate_level"] = evaluated_level
-                st["consecutive_count"] = 1
+            st["candidate_level"] = evaluated_level
+            st["consecutive_count"] = 1
 
         elapsed_since_change = sim_time - st["last_change_sim_time"]
 
@@ -196,6 +209,7 @@ def main():
             new_plan_id = signal_plans[new_level]["plan_id"]
 
             st["current_level"] = new_level
+            st["candidate_level"] = None
             st["last_change_sim_time"] = sim_time
             st["consecutive_count"] = 0
 
@@ -218,9 +232,9 @@ def main():
                 [[
                     now_utc,
                     sim_time,
-                    msg.get("scenario", "S1"),
+                    msg_scenario,
                     control_mode,
-                    int(msg.get("seed", 42)),
+                    msg_seed,
                     k_id,
                     new_level,
                     prev_plan_id,
@@ -242,7 +256,9 @@ def main():
             )
 
             print(
-                f"[SWITCH] t={int(sim_time)}s | {k_id}: {prev_plan_id} -> {new_plan_id} | {reason}"
+                f"[SWITCH] t={int(sim_time)}s | {msg_scenario}/s{msg_seed} | {k_id}: "
+                f"{prev_plan_id} -> {new_plan_id} | {reason}",
+                flush=True,
             )
 
 
