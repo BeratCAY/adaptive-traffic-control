@@ -31,11 +31,10 @@ scenarios:
     disruption_end_sec: 2700
 
 simulation:
-  simulation:
   step_length_sec: 1.0
   duration_sec: 3600
-  realtime_step_delay_sec: 0.05   # Canlı akış ve Grafana izlemesi için adım gecikmesi (0.05 sn -> 3600 sn ~ 3 dk)
-  baseline_plan: "MEDIUM"         # Fixed-Time modunda kullanılacak sabit sinyal planı
+  realtime_step_delay_sec: 0.05   # Canli akis ve 10s duvar-saati penceresi icin degistirmeyin (~3 dk / kosu)
+  baseline_plan: "MEDIUM"
   intersections: ["K1", "K2", "K3"]
 
 kafka:
@@ -48,36 +47,42 @@ kafka:
 spark:
   window_duration: "10 seconds"
   slide_duration: "5 seconds"
-  watermark_delay: "5 seconds"
+  watermark_delay: "2 seconds"
 
 decision_engine:
-  consecutive_windows_required: 2     # Ardışık 2 pencerede eşik aşımı şartı
-  min_control_interval_sec: 30        # Sinyal planı değişimi sonrası minimum bekleme
-  hysteresis_ratio: 0.15              # Eşik dönüşünde %15 histerezis payı (kararsızlık önleyici)
+  consecutive_windows_required: 2
+  min_control_interval_sec: 30
+  hysteresis_ratio: 0.15
 
   thresholds:
     medium:
-      queue_length: 6                 # Araç sayısı
-      avg_wait_time: 20.0             # Saniye
-      occupancy: 0.35                 # %35 doluluk
+      queue_length: 4
+      avg_wait_time: 15.0
+      occupancy: 0.07
     high:
-      queue_length: 14
-      avg_wait_time: 45.0
-      occupancy: 0.65
+      queue_length: 9
+      avg_wait_time: 35.0
+      occupancy: 0.13
 
   signal_plans:
     LOW:
       plan_id: "PLAN_LOW"
-      main_green_sec: 25
-      side_green_sec: 20
+      main_green_sec: 22
+      side_green_sec: 16
+      min_green_sec: 12
+      max_green_sec: 28
       yellow_sec: 3
     MEDIUM:
       plan_id: "PLAN_MEDIUM"
-      main_green_sec: 40
-      side_green_sec: 20
+      main_green_sec: 28
+      side_green_sec: 28
+      min_green_sec: 16
+      max_green_sec: 38
       yellow_sec: 3
     HIGH:
       plan_id: "PLAN_HIGH"
-      main_green_sec: 60
-      side_green_sec: 15
+      main_green_sec: 36
+      side_green_sec: 24
+      min_green_sec: 16
+      max_green_sec: 42
       yellow_sec: 3
