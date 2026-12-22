@@ -78,19 +78,31 @@ def connect_clickhouse(host, port, database, retries=20):
 
 
 def main():
-    cfg = load_yaml("/app/config/config.yaml")
+    config_path = os.getenv("CONFIG_PATH", "/app/config/config.yaml")
+    cfg = load_yaml(config_path)
 
-    kafka_broker = os.getenv("KAFKA_BROKER", cfg["kafka"]["bootstrap_servers"])
+    kafka_cfg = cfg["kafka"]
+    spark_cfg = cfg["spark"]
+    ch_tables = cfg.get("clickhouse", {}).get("tables", {})
+
+    kafka_broker = os.getenv("KAFKA_BROKER", kafka_cfg["bootstrap_servers"])
     ch_host = os.getenv("CLICKHOUSE_HOST", "clickhouse")
     ch_port = int(os.getenv("CLICKHOUSE_PORT", "8123"))
-    ch_db = os.getenv("CLICKHOUSE_DB", "traffic_db")
+    ch_db = os.getenv("CLICKHOUSE_DB", cfg.get("clickhouse", {}).get("database", "traffic_db"))
+    metrics_table = ch_tables.get("intersection_metrics", "intersection_metrics")
 
-    raw_topic = cfg["kafka"]["topics"]["raw_telemetry"]
-    windowed_topic = cfg["kafka"]["topics"]["windowed_metrics"]
-    cmd_topic = cfg["kafka"]["topics"]["signal_commands"]
-    window_duration = cfg["spark"]["window_duration"]
-    slide_duration = cfg["spark"]["slide_duration"]
-    watermark_delay = cfg["spark"]["watermark_delay"]
+    raw_topic = kafka_cfg["topics"]["raw_telemetry"]
+    windowed_topic = kafka_cfg["topics"]["windowed_metrics"]
+    cmd_topic = kafka_cfg["topics"]["signal_commands"]
+
+    app_name = spark_cfg.get("app_name", "AdaptiveTrafficWindowProcessor")
+    spark_master = spark_cfg.get("master", "local[2]")
+    shuffle_partitions = str(spark_cfg.get("shuffle_partitions", 3))
+    window_duration = spark_cfg["window_duration"]
+    slide_duration = spark_cfg["slide_duration"]
+    watermark_delay = spark_cfg["watermark_delay"]
+    trigger_interval = spark_cfg.get("trigger_interval", "3 seconds")
+    checkpoint_location = spark_cfg.get("checkpoint_location", "/tmp/spark_checkpoints/traffic_metrics")
 
     ensure_kafka_topics(kafka_broker, [raw_topic, windowed_topic, cmd_topic])
     producer = connect_kafka_producer(kafka_broker)
@@ -102,10 +114,10 @@ def main():
     )
 
     spark = (
-        SparkSession.builder.appName("AdaptiveTrafficWindowProcessor")
-        .master("local[2]")
+        SparkSession.builder.appName(app_name)
+        .master(spark_master)
         .config("spark.jars", jar_files)
-        .config("spark.sql.shuffle.partitions", "3")
+        .config("spark.sql.shuffle.partitions", shuffle_partitions)
         .config("spark.ui.enabled", "false")
         .getOrCreate()
     )
@@ -182,7 +194,10 @@ def main():
         )
     )
 
+    total_written_rows = 0
+
     def write_batch_outputs(batch_df, batch_id):
+        nonlocal total_written_rows
         rows = batch_df.collect()
         if not rows:
             return
@@ -193,6 +208,7 @@ def main():
         for r in rows:
             w_start = r["window_start"].replace(tzinfo=timezone.utc)
             w_end = r["window_end"].replace(tzinfo=timezone.utc)
+            speed_val = round(float(r["avg_speed"]), 3) if r["avg_speed"] is not None else 0.0
 
             metric_msg = {
                 "event_time": now_utc.isoformat(),
@@ -204,7 +220,7 @@ def main():
                 "intersection_id": r["intersection_id"],
                 "queue_length": round(float(r["queue_length"] or 0.0), 3),
                 "avg_wait_time": round(float(r["avg_wait_time"] or 0.0), 3),
-                "avg_speed": round(float(r["avg_speed"] or 0.0), 3),
+                "avg_speed": speed_val,
                 "occupancy": round(float(r["occupancy"] or 0.0), 4),
                 "throughput": int(r["throughput"] or 0),
                 "stop_count": int(r["stop_count"] or 0),
@@ -232,7 +248,7 @@ def main():
 
         producer.flush()
         ch_client.insert(
-            "intersection_metrics",
+            metrics_table,
             ch_rows,
             column_names=[
                 "event_time",
@@ -250,16 +266,26 @@ def main():
                 "stop_count",
             ],
         )
+        total_written_rows += len(ch_rows)
+        if batch_id % 20 == 0:
+            print(
+                f"[SPARK] Batch={batch_id} | BuBatch={len(ch_rows)} | ToplamCHSatiri={total_written_rows}",
+                flush=True,
+            )
 
     query = (
         windowed_df.writeStream.outputMode("append")
         .foreachBatch(write_batch_outputs)
-        .option("checkpointLocation", "/tmp/spark_checkpoints/traffic_metrics")
-        .trigger(processingTime="3 seconds")
+        .option("checkpointLocation", checkpoint_location)
+        .trigger(processingTime=trigger_interval)
         .start()
     )
 
-    print("[OK] Spark Structured Streaming pencere analizi baslatildi (append mode).", flush=True)
+    print(
+        f"[OK] Spark Structured Streaming pencere analizi baslatildi (append mode, "
+        f"window={window_duration}, slide={slide_duration}, watermark={watermark_delay}, trigger={trigger_interval}).",
+        flush=True,
+    )
     query.awaitTermination()
 
 

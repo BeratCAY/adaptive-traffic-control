@@ -74,6 +74,8 @@ services:
       CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-clickhouse}
       CLICKHOUSE_PORT: ${CLICKHOUSE_PORT:-8123}
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-traffic_db}
+    volumes:
+      - ./config:/app/config:ro
     depends_on:
       kafka:
         condition: service_healthy
@@ -89,10 +91,14 @@ services:
     container_name: traffic-decision-engine
     environment:
       CONTROL_MODE: ${CONTROL_MODE:-adaptive}
+      SCENARIO: ${SCENARIO:-}
+      RANDOM_SEED: ${RANDOM_SEED:-}
       KAFKA_BROKER: ${KAFKA_BROKER:-kafka:9092}
       CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:-clickhouse}
       CLICKHOUSE_PORT: ${CLICKHOUSE_PORT:-8123}
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-traffic_db}
+    volumes:
+      - ./config:/app/config:ro
     depends_on:
       kafka:
         condition: service_healthy
@@ -116,6 +122,7 @@ services:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-traffic_db}
     volumes:
       - ./sumo_net:/app/sumo_net
+      - ./config:/app/config:ro
     depends_on:
       kafka:
         condition: service_healthy

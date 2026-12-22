@@ -33,7 +33,10 @@ scenarios:
 simulation:
   step_length_sec: 1.0
   duration_sec: 3600
-  realtime_step_delay_sec: 0.05   # Canli akis ve 10s duvar-saati penceresi icin degistirmeyin (~3 dk / kosu)
+  realtime_step_delay_sec: 0.05    # Canli akis ve 10s duvar-saati penceresi icin degistirmeyin (~3.5 dk / kosu)
+  waiting_time_memory_sec: 1000
+  stopped_speed_threshold_mps: 0.1
+  generated_dir: "/app/sumo_net/generated"
   baseline_plan: "MEDIUM"
   intersections: ["K1", "K2", "K3"]
 
@@ -43,29 +46,42 @@ kafka:
     raw_telemetry: "traffic.raw.telemetry"
     windowed_metrics: "traffic.windowed.metrics"
     signal_commands: "traffic.signal.commands"
+  group_ids:
+    sumo_bridge_actuator: "sumo-bridge-actuator-group"
+    decision_engine: "decision-engine-group"
+
+clickhouse:
+  host_url: "http://localhost:8123"
+  database: "traffic_db"
+  tables:
+    intersection_metrics: "intersection_metrics"
+    signal_plan_changes: "signal_plan_changes"
+    system_latency_logs: "system_latency_logs"
 
 spark:
+  app_name: "AdaptiveTrafficWindowProcessor"
+  master: "local[2]"
+  shuffle_partitions: 3
   window_duration: "10 seconds"
   slide_duration: "5 seconds"
   watermark_delay: "2 seconds"
+  trigger_interval: "3 seconds"
+  checkpoint_location: "/tmp/spark_checkpoints/traffic_metrics"
 
 decision_engine:
   consecutive_windows_required: 2
   min_control_interval_sec: 30
   hysteresis_ratio: 0.15
+  run_reset_time_drop_sec: 120.0
 
-  phase_split:
-    rolling_window_sec: 120
-    min_samples_for_split: 30
-    split_blend_alpha: 0.5
-    rebalance_interval_sec: 30
-    min_split_delta_sec: 2.0
-    min_phase_load: 0.5
-    pressure_weights:
-      halting: 2.0
-      vehicle_count: 1.0
-      wait_divisor: 10.0
-      wait_cap: 5.0
+  # Iki katmanli kontrol: yerel aktuator katmani (mikro yesil sure dengelemesi)
+  adaptive_split:
+    enabled: true
+    rolling_window_sec: 180
+    min_samples_for_split: 45
+    blend_alpha: 0.25
+    min_diff_sec: 3.0
+
 
   thresholds:
     medium:
@@ -73,9 +89,9 @@ decision_engine:
       avg_wait_time: 15.0
       occupancy: 0.07
     high:
-      queue_length: 9
-      avg_wait_time: 35.0
-      occupancy: 0.13
+      queue_length: 12           # 9 -> 12 (S2'de erken PLAN_HIGH tetiklemesini önler)
+      avg_wait_time: 42.0        # 35 -> 42
+      occupancy: 0.16            # 0.13 -> 0.16
 
   signal_plans:
     LOW:
@@ -94,8 +110,20 @@ decision_engine:
       yellow_sec: 3
     HIGH:
       plan_id: "PLAN_HIGH"
-      main_green_sec: 36
-      side_green_sec: 24
-      min_green_sec: 16
-      max_green_sec: 42
+      main_green_sec: 34         # 40 -> 34 (çevrim uzamasını +12s -> +6s'ye çeker)
+      side_green_sec: 28
+      min_green_sec: 20          # 16 -> 20 (yan kolların aç kalmasını önler)
+      max_green_sec: 40          # 48 -> 40 (tek fazın diğerlerini kilitlemesini keser)
       yellow_sec: 3
+
+
+experiment:
+  scenarios: ["S1", "S2", "S3"]
+  modes: ["fixed", "adaptive"]
+  seeds: [42, 101, 2026]
+  output_dir: "report_results"
+  ready_timeout_sec: 90
+  settle_wait_sec: 2
+  cooldown_wait_sec: 4
+
+
