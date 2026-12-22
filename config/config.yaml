@@ -38,11 +38,14 @@ simulation:
   teleport_after_sec: 300
   step_length_sec: 1.0
   duration_sec: 3600
-  realtime_step_delay_sec: 0.05    # Canli akis ve 10s duvar-saati penceresi icin degistirmeyin (~3.5 dk / kosu)
+  realtime_step_delay_sec: 0.05    # Gösterim hızı, karar anlarını değiştirmez.
+  fixed_green_sec: 28
+  fixed_yellow_sec: 3
+  feedback_timeout_sec: 50
   waiting_time_memory_sec: 1000
   stopped_speed_threshold_mps: 0.1
   generated_dir: "sumo_net/generated"
-  baseline_plan: "MEDIUM"
+  initial_density: "MEDIUM"
   intersections: ["K1", "K2", "K3"]
 
 kafka:
@@ -66,12 +69,10 @@ clickhouse:
 spark:
   app_name: "AdaptiveTrafficWindowProcessor"
   master: "local[2]"
-  shuffle_partitions: 3
-  window_duration: "10 seconds"
-  slide_duration: "5 seconds"
-  watermark_delay: "2 seconds"
-  trigger_interval: "3 seconds"
-  checkpoint_location: "/tmp/spark_checkpoints/traffic_metrics"
+  shuffle_partitions: 1
+  simulation_window_sec: 60
+  trigger_interval: "500 milliseconds"
+  checkpoint_location: "/tmp/spark_checkpoints/sim_windows_v2"
 
 decision_engine:
   consecutive_windows_required: 2
@@ -82,10 +83,10 @@ decision_engine:
   # Iki katmanli kontrol: yerel aktuator katmani (mikro yesil sure dengelemesi)
   adaptive_split:
     enabled: true
-    rolling_window_sec: 180
-    min_samples_for_split: 45
-    blend_alpha: 0.25
-    min_diff_sec: 3.0
+    rolling_window_sec: 120
+    min_samples_for_split: 30
+    blend_alpha: 0.50
+    min_diff_sec: 2.0
 
 
   thresholds:
@@ -98,31 +99,29 @@ decision_engine:
       avg_wait_time: 42.0        # 35 -> 42
       occupancy: 0.16            # 0.13 -> 0.16
 
+  # n yeşil fazlı kavşakta toplam yeşil süre = n × green_sec.
   signal_plans:
     LOW:
       plan_id: "PLAN_LOW"
-      main_green_sec: 22
-      side_green_sec: 16
-      min_green_sec: 12
-      max_green_sec: 28
+      green_sec: 8
+      min_green_sec: 5
+      max_green_sec: 20
       yellow_sec: 3
     MEDIUM:
       plan_id: "PLAN_MEDIUM"
-      main_green_sec: 28
-      side_green_sec: 28
-      min_green_sec: 16
-      max_green_sec: 38
+      green_sec: 11
+      min_green_sec: 6
+      max_green_sec: 28
       yellow_sec: 3
     HIGH:
       plan_id: "PLAN_HIGH"
-      main_green_sec: 34         # 40 -> 34 (çevrim uzamasını +12s -> +6s'ye çeker)
-      side_green_sec: 28
-      min_green_sec: 20          # 16 -> 20 (yan kolların aç kalmasını önler)
-      max_green_sec: 40          # 48 -> 40 (tek fazın diğerlerini kilitlemesini keser)
+      green_sec: 15
+      min_green_sec: 8
+      max_green_sec: 36
       yellow_sec: 3
 
-
 experiment:
+  step_delay_sec: 0
   scenarios: ["S1", "S2", "S3"]
   modes: ["fixed", "adaptive"]
   seeds: [42, 101, 2026]
@@ -130,4 +129,4 @@ experiment:
   drain_timeout_sec: 45
   ready_timeout_sec: 90
   settle_wait_sec: 2
-  cooldown_wait_sec: 4
+  cooldown_wait_sec: 1

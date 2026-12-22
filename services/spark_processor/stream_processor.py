@@ -10,7 +10,10 @@ from kafka import KafkaProducer
 from kafka.admin import KafkaAdminClient, NewTopic
 from kafka.errors import TopicAlreadyExistsError
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import avg, col, count, max_by, from_json, max as spark_max, sum as spark_sum, to_timestamp, window
+from pyspark.sql.functions import (
+    avg, col, collect_set, count, from_json, max as spark_max, max_by,
+    min as spark_min, size, sum as spark_sum, to_timestamp, window,
+)
 from pyspark.sql.types import DoubleType, IntegerType, StringType, StructField, StructType
 
 
@@ -101,9 +104,16 @@ def main():
     app_name = spark_cfg.get("app_name", "AdaptiveTrafficWindowProcessor")
     spark_master = spark_cfg.get("master", "local[2]")
     shuffle_partitions = str(spark_cfg.get("shuffle_partitions", 3))
-    window_duration = spark_cfg["window_duration"]
-    slide_duration = spark_cfg["slide_duration"]
-    watermark_delay = spark_cfg["watermark_delay"]
+    sim = cfg["simulation"]
+    span = int(spark_cfg["simulation_window_sec"])
+    step_length = float(sim["step_length_sec"])
+    if span <= 0 or step_length <= 0 or span % step_length or sim["duration_sec"] % span:
+        raise ValueError("Pencere tam adımlardan ve koşu tam pencerelerden oluşmalı.")
+    samples_per_window = int(span / step_length)
+    window_duration = f"{span} seconds"
+    # Simülasyon zamanını kullanan ardışık koşuların sanal saatleri örtüşebilir.
+    # Watermark yalnızca eski durumu temizler, çıktı için bekleme süresi değildir.
+    watermark_delay = f"{int(sim['duration_sec']) + span} seconds"
     trigger_interval = spark_cfg.get("trigger_interval", "3 seconds")
     checkpoint_location = spark_cfg.get("checkpoint_location", "/tmp/spark_checkpoints/traffic_metrics")
 
@@ -122,11 +132,13 @@ def main():
         .config("spark.jars", jar_files)
         .config("spark.sql.shuffle.partitions", shuffle_partitions)
         .config("spark.ui.enabled", "false")
+        .config("spark.sql.session.timeZone", "UTC")
         .getOrCreate()
     )
     spark.sparkContext.setLogLevel("WARN")
 
     telemetry_schema = StructType([
+        StructField("sim_event_time", StringType(), True),
         StructField("run_id", StringType(), True),
         StructField("event_time", StringType(), True),
         StructField("emitted_at_ms", DoubleType(), True),
@@ -150,7 +162,7 @@ def main():
         .option("kafka.bootstrap.servers", kafka_broker)
         .option("subscribe", raw_topic)
         .option("startingOffsets", "latest")
-        .option("failOnDataLoss", "false")
+        .option("failOnDataLoss", "true")
         .load()
     )
 
@@ -158,13 +170,15 @@ def main():
         raw_stream.select(from_json(col("value").cast("string"), telemetry_schema).alias("data"))
         .select("data.*")
         .withColumn("event_ts", to_timestamp(col("event_time")))
-        .filter(col("event_ts").isNotNull() & col("run_id").isNotNull())
+        .withColumn("sim_ts", to_timestamp(col("sim_event_time")))
+        .filter(col("event_ts").isNotNull() & col("sim_ts").isNotNull()
+                & col("intersection_id").isNotNull() & col("run_id").isNotNull())
     )
 
     windowed_df = (
-        parsed_df.withWatermark("event_ts", watermark_delay)
+        parsed_df.withWatermark("sim_ts", watermark_delay)
         .groupBy(
-            window(col("event_ts"), window_duration, slide_duration),
+            window(col("sim_ts"), window_duration),
             col("run_id"),
             col("scenario"),
             col("control_mode"),
@@ -173,6 +187,9 @@ def main():
         )
         .agg(
             count("*").alias("sample_count"),
+            size(collect_set("sim_time")).alias("unique_steps"),
+            spark_min("event_ts").alias("first_utc"),
+            spark_max("event_ts").alias("last_utc"),
             max_by("active_plan", "sim_time").alias("active_plan"),
             avg("queue_length").alias("queue_length"),
             avg("avg_wait_time").alias("avg_wait_time"),
@@ -184,8 +201,9 @@ def main():
             spark_max("emitted_at_ms").alias("source_emitted_at_ms"),
         )
         .select(
-            col("window.start").alias("window_start"),
-            col("window.end").alias("window_end"),
+            col("first_utc").alias("window_start"),
+            col("last_utc").alias("window_end"),
+            col("unique_steps"),
             col("run_id"),
             col("scenario"),
             col("control_mode"),
@@ -208,12 +226,15 @@ def main():
 
     def write_batch_outputs(batch_df, batch_id):
         nonlocal total_written_rows
-        # Bitiş iletileri yalnızca watermark ilerletir. Aynı mikro yığındaki
-        # pencereleri zaman sırasıyla işle, aksi halde ardışık onaylar atlanır.
-        rows = sorted(
-            (row for row in batch_df.collect() if row["intersection_id"] is not None),
-            key=lambda row: (row["window_end"], row["intersection_id"]),
-        )
+        # update aynı pencereyi birkaç mikro yığında döndürebilir.
+        # Tamamlanan pencereyi bir kez yayınla. Eksik pencereye yanıt verilmez.
+        rows = []
+        for row in batch_df.collect():
+            if row["sample_count"] != row["unique_steps"] or row["sample_count"] > samples_per_window:
+                raise RuntimeError(f"Yinelenen adım: {row['run_id']} {row['intersection_id']}")
+            if row["sample_count"] == samples_per_window:
+                rows.append(row)
+        rows.sort(key=lambda r: (r["sim_time"], r["intersection_id"]))
         if not rows:
             return
 
@@ -295,7 +316,7 @@ def main():
             )
 
     query = (
-        windowed_df.writeStream.outputMode("append")
+        windowed_df.writeStream.outputMode("update")
         .foreachBatch(write_batch_outputs)
         .option("checkpointLocation", checkpoint_location)
         .trigger(processingTime=trigger_interval)
@@ -310,8 +331,8 @@ def main():
         raise RuntimeError("Spark ilk pencere öncesinde durdu.")
     ready.touch()
     print(
-        f"[OK] Spark Structured Streaming pencere analizi baslatildi (append mode, "
-        f"window={window_duration}, slide={slide_duration}, watermark={watermark_delay}, trigger={trigger_interval}).",
+        f"[OK] Spark Structured Streaming pencere analizi baslatildi (update mode, "
+        f"window={window_duration}, watermark={watermark_delay}, trigger={trigger_interval}).",
         flush=True,
     )
     query.awaitTermination()

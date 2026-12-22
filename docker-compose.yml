@@ -69,7 +69,8 @@ services:
       GF_INSTALL_PLUGINS: grafana-clickhouse-datasource
     volumes:
       - grafana_data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
     depends_on:
       schema-init:
         condition: service_completed_successfully
@@ -135,6 +136,8 @@ services:
       dockerfile: services/sumo_bridge/Dockerfile
     container_name: traffic-sumo-bridge
     environment:
+      STEP_DELAY_SEC: ${STEP_DELAY_SEC:-}
+      FIXED_GREEN_SEC: ${FIXED_GREEN_SEC:-}
       ADAPTIVE_SPLIT: ${ADAPTIVE_SPLIT:-}
       CONTROL_MODE: ${CONTROL_MODE:-adaptive}
       SCENARIO: ${SCENARIO:-S1}

@@ -106,6 +106,9 @@ Thumbs.db
 !report_results/run_details.csv
 !report_results/run_details_raw.csv
 !report_results/reference/*.csv
+!report_results/current/*.csv
+!report_results/short_fixed/*.csv
+!report_results/holdout/*.csv
 /report_results/runs/
 /report_results_overnight/
 /report_results_backup_*/

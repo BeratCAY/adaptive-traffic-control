@@ -1,5 +1,6 @@
 import argparse
 import csv
+import hashlib
 import itertools
 import json
 import math
@@ -14,6 +15,8 @@ from datetime import datetime
 from pathlib import Path
 
 import yaml
+
+from experiment_lock import exclusive_experiment
 
 
 def load_experiment_config(config_path="config/config.yaml"):
@@ -205,7 +208,8 @@ def generate_reports(
         "ch_window_rows", "ch_avg_queue", "ch_avg_wait", "ch_avg_speed", "ch_avg_occ",
     ]
     if all("run_id" in row for row in enriched_runs):
-        detail_fields += ["run_id", "route_sha256", "adaptive_split", "processed_records", "spark_records_per_sec"]
+        detail_fields += ["run_id", "route_sha256", "adaptive_split", "processed_records", "spark_records_per_sec",
+                          "window_sim_sec", "fixed_green_sec"]
     with open(details_path, "w", newline="", encoding="utf-8") as df:
         d_writer = csv.DictWriter(df, fieldnames=detail_fields, extrasaction="ignore")
         d_writer.writeheader()
@@ -240,10 +244,7 @@ def generate_reports(
             }
 
     seed_label = ", ".join(str(s) for s in seeds)
-    w_dur = spark_cfg.get("window_duration", "10 seconds")
-    s_dur = spark_cfg.get("slide_duration", "5 seconds")
-    wm_dur = spark_cfg.get("watermark_delay", "2 seconds")
-    tr_dur = spark_cfg.get("trigger_interval", "3 seconds")
+    span = spark_cfg.get("simulation_window_sec")
 
     with open(csv_path, "w", newline="", encoding="utf-8") as cf, open(md_path, "w", encoding="utf-8") as mf:
         writer = csv.writer(cf)
@@ -375,9 +376,12 @@ def generate_reports(
         mf.write("- **Yüzde (%) işaret kuralı:** Kuyruk, Bekleme, Seyahat, Duruş ve Doluluk sütunlarında **pozitif (`+`) değer azalma/iyileşmeyi**, Throughput ve Hız sütunlarında **pozitif (`+`) değer artış/iyileşmeyi** ifade eder.\n")
         mf.write("- **Sağkalım yanlılığı (right-censoring):** `Ort. Seyahat (sn)` yalnızca simülasyonu tamamlayan (`arrived`) araçlar üzerinden hesaplanır. Bölüm 2'deki `Ort. Seyahat (Kalanlar Dâhil, sn)` ise simülasyon sonunda ağda kalan araçların geçen süresini alt sınır olarak içerir.\n")
         mf.write("- **Süreklilik kapsamı:** `Producer ACK (%)` yalnızca `SUMO -> Kafka Producer` iletimini ölçer. `Spark -> ClickHouse` hattı ayrıca `Ort. CH Pencere Satırı` sütunuyla doğrulanır.\n")
-        mf.write(f"- **Uçtan uca (E2E) gecikme tabanı:** Yalnızca merkezi `[PLAN]` geçiş anlarında ölçülür ve Spark `append` modundaki `watermark ({wm_dur}) + trigger ({tr_dur})` pencere kapanış tabanını içerir.\n")
-        mf.write("- **İki katmanlı kontrol mimarisi:** Merkezi `decision-engine` katmanı `[PLAN]` (`LOW/MEDIUM/HIGH`) seçimini Kafka/Spark üzerinden yapar. Yerel `sumo-bridge` aktüatör katmanı ise aktif planın toplam yeşil bütçesi içinde periyodik `[SPLIT]` dengelemesi uygular.\n")
-        mf.write(f"- **Örtüşen pencere uyarısı:** Spark `{w_dur}` pencere / `{s_dur}` kaydırma kullandığı için bir kayıt birden fazla pencerede yer alabilir. Geçiş ve duruş toplamları SUMO’dan alınır.\n")
+        mf.write("- Uçtan uca gecikme, pencerenin son ölçümünden planın TraCI ile uygulanmasına kadar geçen gerçek süredir. Yerel süre güncellemeleri bu ölçüme girmez.\n")
+        if span:
+            mf.write(f"- Spark her {span} simülasyon saniyesinde tam bir pencere üretir. Her ölçüm yalnızca bir pencerede sayılır.\n")
+            mf.write(f"- İki mod aynı {enriched_runs[0]['fixed_green_sec']} saniyelik sabit yeşille başlar. Adaptif modda ilk pencere bitince orta plana geçiş de uygulama sayısına dahildir.\n")
+        else:
+            mf.write("- Arşivde 10 gerçek saniyelik pencereler 5 saniye kayar. Geçiş ve duruş toplamları SUMO’dan alınır.\n")
 
         if all(r.get("processed_records") is not None for r in enriched_runs):
             mf.write("\n## 6. Akış doğrulaması\n\n")
@@ -398,11 +402,6 @@ def prepare():
     run_cmd(["docker", "compose", "build", "spark-processor", "decision-engine", "sumo-bridge"])
 
 
-def interval_ms(interval):
-    value, unit = interval.split()
-    return int(float(value) * {"second": 1000, "minute": 60000, "millisecond": 1}[unit.rstrip("s")])
-
-
 def read_metrics(cfg, summary):
     """Beklenen pencere kapsamı oluşmadan bir koşuyu başarılı sayma."""
     run_id = summary["run_id"]
@@ -411,33 +410,36 @@ def read_metrics(cfg, summary):
     url = os.getenv("CLICKHOUSE_URL", cfg["clickhouse"]["host_url"])
     db = cfg["clickhouse"]["database"]
     tables = cfg["clickhouse"]["tables"]
-    spark = cfg["spark"]
-    width = interval_ms(spark["window_duration"])
-    slide = interval_ms(spark["slide_duration"])
-    if not slide or width < slide or width % slide:
-        raise ValueError("Pencere genişliği kaydırma adımının pozitif tam katı olmalı.")
-    overlap = width // slide
+    span = cfg["spark"]["simulation_window_sec"]
+    sim = cfg["simulation"]
+    expected_windows = sim["duration_sec"] // span * len(sim["intersections"])
+    samples_per_window = int(span / sim["step_length_sec"])
     sql = f"""
         SELECT count() AS ch_window_rows, uniqExact(intersection_id) AS junctions,
-               uniqExact(tuple(intersection_id,window_start)) AS distinct_windows,
+               uniqExact(tuple(intersection_id,sim_time)) AS distinct_windows,
+               countIf(sample_count != {samples_per_window} OR sim_time < {span}
+                       OR sim_time > {sim['duration_sec']} OR modulo(toInt64(sim_time), {span}) != 0) AS invalid,
                sum(sample_count) AS samples, avg(queue_length) AS avg_queue,
                avg(avg_wait_time) AS avg_wait, avg(avg_speed) AS avg_speed,
                avg(occupancy) AS avg_occ, toUnixTimestamp64Milli(max(event_time)) AS last_ms
         FROM {db}.{tables['intersection_metrics']} WHERE run_id = '{run_id}'
     """
-    target = int(summary["expected_records"]) * overlap
+    target = int(summary["expected_records"])
     deadline = time.monotonic() + cfg["experiment"]["drain_timeout_sec"]
     while True:
         row = query_clickhouse(url, sql)[0]
         samples = int(row["samples"])
+        if int(row["invalid"]):
+            raise RuntimeError(f"Geçersiz adım sayısı veya pencere sınırı: {run_id}")
         if samples > target or int(row["ch_window_rows"]) != int(row["distinct_windows"]):
             raise RuntimeError(f"Yinelenen Spark penceresi: {run_id}")
-        if samples == target and int(row["junctions"]) == len(cfg["simulation"]["intersections"]):
+        if (samples == target and int(row["junctions"]) == len(sim["intersections"])
+                and int(row["ch_window_rows"]) == expected_windows):
             break
         if time.monotonic() >= deadline:
             raise TimeoutError(f"Eksik Spark verisi {run_id}: {samples}/{target} pencere örneği")
         time.sleep(1)
-    summary["processed_records"] = samples // overlap
+    summary["processed_records"] = samples
     elapsed = (int(row["last_ms"]) - summary["first_emitted_at_ms"]) / 1000
     summary["spark_records_per_sec"] = round(summary["processed_records"] / elapsed, 2)
     events = query_clickhouse(url, f"""
@@ -454,7 +456,9 @@ def run_case(cfg, scenario, mode, seed):
     base_mode = "adaptive" if mode == "plan_only" else mode
     split = mode == "adaptive" and cfg["decision_engine"]["adaptive_split"]["enabled"]
     env = dict(os.environ, SCENARIO=scenario, CONTROL_MODE=base_mode, RANDOM_SEED=str(seed),
-               ADAPTIVE_SPLIT=str(split).lower())
+               ADAPTIVE_SPLIT=str(split).lower(),
+               FIXED_GREEN_SEC=str(cfg["simulation"]["fixed_green_sec"]),
+               STEP_DELAY_SEC=str(exp["step_delay_sec"]))
     run_cmd(["docker", "compose", "up", "-d", "--no-deps", "--force-recreate",
              "spark-processor", "decision-engine"], env=env)
     wait_for_services_ready(exp["ready_timeout_sec"], exp["settle_wait_sec"])
@@ -463,6 +467,8 @@ def run_case(cfg, scenario, mode, seed):
     if actual != (scenario, base_mode, seed, split):
         raise RuntimeError(f"Koşu ayarları eşleşmedi: {actual}")
     sim = cfg["simulation"]
+    if summary["fixed_green_sec"] != sim["fixed_green_sec"]:
+        raise RuntimeError("Başlangıç yeşil süreleri farklı.")
     expected = math.ceil(sim["duration_sec"] / sim["step_length_sec"]) * len(sim["intersections"])
     if summary["failed_records"] or summary["expected_records"] != expected or summary["acked_records"] != expected:
         raise RuntimeError(f"Telemetri eksik: {summary}")
@@ -488,18 +494,53 @@ def event_stats(scenarios, by_scenario, high_plan):
     return latencies, switches
 
 
+def fingerprint(cfg):
+    # Özeti aynı görünen fakat farklı kod veya haritayla üretilen sonuçları karıştırma.
+    h = hashlib.sha256(json.dumps(cfg, sort_keys=True).encode())
+    inputs = [Path(cfg["map"][name]) for name in ("net_file", "metadata_file")]
+    inputs += [Path("sumo_net/generate_scenarios.py"), Path("clickhouse/init.sql"), Path("docker-compose.yml")]
+    inputs += list(Path("services").glob("*/*.py")) + list(Path("services").glob("*/requirements.txt"))
+    for path in sorted(inputs):
+        h.update(path.as_posix().encode())
+        h.update(path.read_bytes().replace(b"\r\n", b"\n"))
+    return h.hexdigest()
+
+
+def export_observations(cfg, runs, out):
+    ids = [r["run_id"] for r in runs]
+    if not ids or any(not re.fullmatch("[a-f0-9]{32}", rid) for rid in ids):
+        raise ValueError("Koşu kimliği eksik veya geçersiz.")
+    ch = cfg["clickhouse"]
+    url = os.getenv("CLICKHOUSE_URL", ch["host_url"])
+    selected = ", ".join(f"'{rid}'" for rid in ids)
+    for name, table in ch["tables"].items():
+        sql = f"SELECT * FROM {ch['database']}.{table} WHERE run_id IN ({selected}) ORDER BY event_time, intersection_id"
+        rows = query_clickhouse(url, sql)
+        if rows:
+            with (out / f"{name}.csv").open("w", encoding="utf-8", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+                writer.writeheader()
+                writer.writerows(rows)
+
+
 def main():
     cfg = load_experiment_config()
     exp = cfg["experiment"]
     parser = argparse.ArgumentParser(description="Sabit ve adaptif kontrolü aynı rotalarda karşılaştır.")
     parser.add_argument("--scenario", choices=cfg["scenarios"])
-    parser.add_argument("--seed", type=int)
-    parser.add_argument("--dry-run", action="store_true", help="Sadece deney listesini göster.")
+    parser.add_argument("--seed", type=int, nargs="+", help="Bir veya daha fazla tohum")
+    parser.add_argument("--fixed-green", type=int, help="Her iki modun başlangıç yeşil süresi (sn)")
+    parser.add_argument("--resume", type=Path, help="Aynı seçeneklerle yarım kalan çıktı klasöründen sürdür")
+    parser.add_argument("--dry-run", action="store_true", help="Yalnızca deney listesini göster.")
     args = parser.parse_args()
+    if args.fixed_green is not None:
+        if args.fixed_green <= 0:
+            parser.error("Yeşil süresi pozitif olmalı.")
+        cfg["simulation"]["fixed_green_sec"] = args.fixed_green
     scenarios = [args.scenario] if args.scenario else exp["scenarios"]
-    seeds = [args.seed] if args.seed is not None else exp["seeds"]
+    seeds = args.seed or exp["seeds"]
     modes = exp["modes"]
-    if sorted(modes) != ["adaptive", "fixed"] or len(set(seeds)) != len(seeds):
+    if sorted(modes) != ["adaptive", "fixed"] or len(set(seeds)) != len(seeds) or any(s < 0 for s in seeds):
         parser.error("Her tohum için bir sabit ve bir adaptif koşu seçin.")
     cases = list(itertools.product(scenarios, modes, seeds))
     if args.dry_run:
@@ -507,26 +548,56 @@ def main():
             print(*case)
         return
 
-    out = Path(exp["output_dir"]) / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    out.mkdir(parents=True)
+    with exclusive_experiment():
+        run_matrix(parser, args, cfg, cases, scenarios, modes, seeds)
+
+
+def run_matrix(parser, args, cfg, cases, scenarios, modes, seeds):
+    exp = cfg["experiment"]
+    out = args.resume or Path(exp["output_dir"]) / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    manifest = dict(fingerprint=fingerprint(cfg), scenarios=scenarios, modes=modes, seeds=seeds,
+                    intersections=cfg['simulation']['intersections'],
+                    fixed_green_sec=cfg["simulation"]["fixed_green_sec"])
+    manifest_path = out / "experiment.json"
+    if args.resume:
+        if json.loads(manifest_path.read_text(encoding="utf-8")) != manifest:
+            parser.error("Ayarlar, kod, ağ veya seçilen koşular değişmiş. Yeni bir deney başlatın.")
+    else:
+        out.mkdir(parents=True)
+        manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    print(f"[OUTPUT] {out}", flush=True)
     prepare()
     runs, metrics, routes = [], {}, {}
     events = {s: [] for s in scenarios}
     for sc, mode, seed in cases:
-        summary, row, applied = run_case(cfg, sc, mode, seed)
+        checkpoint = out / f"{sc}_{mode}_{seed}.json"
+        if args.resume and checkpoint.exists():
+            summary = json.loads(checkpoint.read_text(encoding="utf-8"))
+            if (summary["scenario"], summary["control_mode"], summary["seed"]) != (sc, mode, seed):
+                raise RuntimeError(f"Yanlış koşu: {checkpoint}")
+            row, applied = read_metrics(cfg, summary)
+            print(f"[RESUME] {checkpoint}", flush=True)
+        else:
+            summary, row, applied = run_case(cfg, sc, mode, seed)
+            temp = checkpoint.with_suffix(".tmp")
+            temp.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+            temp.replace(checkpoint)
+            time.sleep(exp["cooldown_wait_sec"])
         if routes.setdefault((sc, seed), summary["route_sha256"]) != summary["route_sha256"]:
             raise RuntimeError(f"Rotalar farklı: {sc}/{seed}")
         runs.append(summary)
         metrics[sc, mode, seed] = row
         events[sc].extend(applied)
-        with (out / "run_details_raw.csv").open("a", newline="", encoding="utf-8") as f:
+        with (out / "run_details_raw.csv").open("w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=list(summary))
-            if len(runs) == 1:
-                writer.writeheader()
-            writer.writerow(summary)
-        time.sleep(exp["cooldown_wait_sec"])
+            writer.writeheader()
+            writer.writerows(runs)
     lat, sw = event_stats(scenarios, events, cfg["decision_engine"]["signal_plans"]["HIGH"]["plan_id"])
+    export_observations(cfg, runs, out)
     generate_reports(runs, metrics, lat, sw, scenarios, modes, seeds, out, cfg["spark"])
+    from verify_results import verify
+    print("[VERIFIED]", json.dumps(verify(out)), flush=True)
 
 
 if __name__ == "__main__":

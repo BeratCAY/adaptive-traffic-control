@@ -1,0 +1,72 @@
+event_time,sim_time,scenario,control_mode,seed,intersection_id,density_level,previous_plan,new_plan,reason,run_id
+2026-12-22 17:29:11.303,60,S1,adaptive,42,K1,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,6dd3f11594ea4f5e922bf159e3dbc573
+2026-12-22 17:29:11.311,60,S1,adaptive,42,K2,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,6dd3f11594ea4f5e922bf159e3dbc573
+2026-12-22 17:29:11.317,60,S1,adaptive,42,K3,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,6dd3f11594ea4f5e922bf159e3dbc573
+2026-12-22 17:29:12.747,120,S1,adaptive,42,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=2.0, W=8.9s, Occ=0.03)",6dd3f11594ea4f5e922bf159e3dbc573
+2026-12-22 17:29:12.752,120,S1,adaptive,42,K2,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.1, W=0.1s, Occ=0.01)",6dd3f11594ea4f5e922bf159e3dbc573
+2026-12-22 17:29:12.758,120,S1,adaptive,42,K3,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.0, W=0.0s, Occ=0.00)",6dd3f11594ea4f5e922bf159e3dbc573
+2026-12-22 17:31:08.051,60,S1,adaptive,101,K1,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,b1f35d60634d4a009cc13f3df5611fcb
+2026-12-22 17:31:08.068,60,S1,adaptive,101,K2,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,b1f35d60634d4a009cc13f3df5611fcb
+2026-12-22 17:31:08.077,60,S1,adaptive,101,K3,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,b1f35d60634d4a009cc13f3df5611fcb
+2026-12-22 17:31:09.845,120,S1,adaptive,101,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.7, W=2.2s, Occ=0.01)",b1f35d60634d4a009cc13f3df5611fcb
+2026-12-22 17:31:09.850,120,S1,adaptive,101,K2,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.2, W=0.4s, Occ=0.01)",b1f35d60634d4a009cc13f3df5611fcb
+2026-12-22 17:31:09.856,120,S1,adaptive,101,K3,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.3, W=1.5s, Occ=0.01)",b1f35d60634d4a009cc13f3df5611fcb
+2026-12-22 17:33:12.690,60,S1,adaptive,2026,K1,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,071ceb61d94d4bf98487fcf08faa1e71
+2026-12-22 17:33:12.700,60,S1,adaptive,2026,K2,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,071ceb61d94d4bf98487fcf08faa1e71
+2026-12-22 17:33:12.705,60,S1,adaptive,2026,K3,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,071ceb61d94d4bf98487fcf08faa1e71
+2026-12-22 17:33:14.723,120,S1,adaptive,2026,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=1.1, W=10.6s, Occ=0.01)",071ceb61d94d4bf98487fcf08faa1e71
+2026-12-22 17:33:14.727,120,S1,adaptive,2026,K2,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.4, W=1.9s, Occ=0.01)",071ceb61d94d4bf98487fcf08faa1e71
+2026-12-22 17:33:14.732,120,S1,adaptive,2026,K3,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.9, W=6.4s, Occ=0.01)",071ceb61d94d4bf98487fcf08faa1e71
+2026-12-22 17:40:31.896,60,S2,adaptive,42,K1,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,b97a0c0ee75741e8a96b7900ddec35e0
+2026-12-22 17:40:31.904,60,S2,adaptive,42,K2,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,b97a0c0ee75741e8a96b7900ddec35e0
+2026-12-22 17:40:31.910,60,S2,adaptive,42,K3,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,b97a0c0ee75741e8a96b7900ddec35e0
+2026-12-22 17:40:33.277,120,S2,adaptive,42,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=2.0, W=9.0s, Occ=0.03)",b97a0c0ee75741e8a96b7900ddec35e0
+2026-12-22 17:40:33.282,120,S2,adaptive,42,K2,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.5, W=1.0s, Occ=0.02)",b97a0c0ee75741e8a96b7900ddec35e0
+2026-12-22 17:40:33.288,120,S2,adaptive,42,K3,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.0, W=0.0s, Occ=0.00)",b97a0c0ee75741e8a96b7900ddec35e0
+2026-12-22 17:40:57.147,1080,S2,adaptive,42,K1,MEDIUM,PLAN_LOW,PLAN_MEDIUM,"MEDIUM esigi asildi (Q=4.7, W=4.0s, Occ=0.10, factor=1.00)",b97a0c0ee75741e8a96b7900ddec35e0
+2026-12-22 17:41:48.137,3120,S2,adaptive,42,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=2.0, W=3.3s, Occ=0.05)",b97a0c0ee75741e8a96b7900ddec35e0
+2026-12-22 17:42:21.472,60,S2,adaptive,101,K1,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,3e7dda3fb3784eafbceb69f80a0c9d21
+2026-12-22 17:42:21.480,60,S2,adaptive,101,K2,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,3e7dda3fb3784eafbceb69f80a0c9d21
+2026-12-22 17:42:21.487,60,S2,adaptive,101,K3,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,3e7dda3fb3784eafbceb69f80a0c9d21
+2026-12-22 17:42:22.815,120,S2,adaptive,101,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.4, W=1.2s, Occ=0.01)",3e7dda3fb3784eafbceb69f80a0c9d21
+2026-12-22 17:42:22.821,120,S2,adaptive,101,K2,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.2, W=0.4s, Occ=0.01)",3e7dda3fb3784eafbceb69f80a0c9d21
+2026-12-22 17:42:22.827,120,S2,adaptive,101,K3,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.3, W=1.4s, Occ=0.01)",3e7dda3fb3784eafbceb69f80a0c9d21
+2026-12-22 17:42:42.944,900,S2,adaptive,101,K1,MEDIUM,PLAN_LOW,PLAN_MEDIUM,"MEDIUM esigi asildi (Q=10.4, W=10.5s, Occ=0.15, factor=1.00)",3e7dda3fb3784eafbceb69f80a0c9d21
+2026-12-22 17:43:46.665,3420,S2,adaptive,101,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=2.0, W=4.3s, Occ=0.05)",3e7dda3fb3784eafbceb69f80a0c9d21
+2026-12-22 17:44:13.688,60,S2,adaptive,2026,K1,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,0701f4599e2c4af0a9b8b44d2dd3f35e
+2026-12-22 17:44:13.698,60,S2,adaptive,2026,K2,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,0701f4599e2c4af0a9b8b44d2dd3f35e
+2026-12-22 17:44:13.705,60,S2,adaptive,2026,K3,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,0701f4599e2c4af0a9b8b44d2dd3f35e
+2026-12-22 17:44:15.278,120,S2,adaptive,2026,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=1.5, W=5.9s, Occ=0.02)",0701f4599e2c4af0a9b8b44d2dd3f35e
+2026-12-22 17:44:15.282,120,S2,adaptive,2026,K2,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.3, W=3.0s, Occ=0.01)",0701f4599e2c4af0a9b8b44d2dd3f35e
+2026-12-22 17:44:15.286,120,S2,adaptive,2026,K3,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.7, W=7.4s, Occ=0.01)",0701f4599e2c4af0a9b8b44d2dd3f35e
+2026-12-22 17:44:37.694,960,S2,adaptive,2026,K1,MEDIUM,PLAN_LOW,PLAN_MEDIUM,"MEDIUM esigi asildi (Q=4.0, W=5.3s, Occ=0.08, factor=1.00)",0701f4599e2c4af0a9b8b44d2dd3f35e
+2026-12-22 17:44:45.170,1260,S2,adaptive,2026,K1,HIGH,PLAN_MEDIUM,PLAN_HIGH,"HIGH esigi asildi (Q=12.2, W=10.6s, Occ=0.18, factor=1.00)",0701f4599e2c4af0a9b8b44d2dd3f35e
+2026-12-22 17:44:48.167,1380,S2,adaptive,2026,K1,MEDIUM,PLAN_HIGH,PLAN_MEDIUM,"MEDIUM esigi asildi (Q=5.3, W=8.0s, Occ=0.09, factor=0.85)",0701f4599e2c4af0a9b8b44d2dd3f35e
+2026-12-22 17:45:31.642,3120,S2,adaptive,2026,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=2.5, W=3.8s, Occ=0.05)",0701f4599e2c4af0a9b8b44d2dd3f35e
+2026-12-22 17:45:40.667,3480,S2,adaptive,2026,K1,MEDIUM,PLAN_LOW,PLAN_MEDIUM,"MEDIUM esigi asildi (Q=5.6, W=9.4s, Occ=0.10, factor=1.00)",0701f4599e2c4af0a9b8b44d2dd3f35e
+2026-12-22 17:50:53.748,60,S3,adaptive,42,K1,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,d403f9ecfe934db9bb46b87557d3fc5c
+2026-12-22 17:50:53.759,60,S3,adaptive,42,K2,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,d403f9ecfe934db9bb46b87557d3fc5c
+2026-12-22 17:50:53.768,60,S3,adaptive,42,K3,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,d403f9ecfe934db9bb46b87557d3fc5c
+2026-12-22 17:50:55.281,120,S3,adaptive,42,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=2.0, W=9.0s, Occ=0.03)",d403f9ecfe934db9bb46b87557d3fc5c
+2026-12-22 17:50:55.288,120,S3,adaptive,42,K2,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.3, W=0.8s, Occ=0.01)",d403f9ecfe934db9bb46b87557d3fc5c
+2026-12-22 17:50:55.293,120,S3,adaptive,42,K3,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.0, W=0.0s, Occ=0.00)",d403f9ecfe934db9bb46b87557d3fc5c
+2026-12-22 17:51:53.689,2460,S3,adaptive,42,K1,MEDIUM,PLAN_LOW,PLAN_MEDIUM,"MEDIUM esigi asildi (Q=7.5, W=5.5s, Occ=0.10, factor=1.00)",d403f9ecfe934db9bb46b87557d3fc5c
+2026-12-22 17:52:05.664,2940,S3,adaptive,42,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=1.2, W=2.7s, Occ=0.03)",d403f9ecfe934db9bb46b87557d3fc5c
+2026-12-22 17:52:46.981,60,S3,adaptive,101,K1,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,39d74b489eeb4636a6c7c9c1967d516f
+2026-12-22 17:52:46.990,60,S3,adaptive,101,K2,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,39d74b489eeb4636a6c7c9c1967d516f
+2026-12-22 17:52:46.995,60,S3,adaptive,101,K3,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,39d74b489eeb4636a6c7c9c1967d516f
+2026-12-22 17:52:48.716,120,S3,adaptive,101,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.4, W=1.2s, Occ=0.01)",39d74b489eeb4636a6c7c9c1967d516f
+2026-12-22 17:52:48.722,120,S3,adaptive,101,K2,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.2, W=0.4s, Occ=0.01)",39d74b489eeb4636a6c7c9c1967d516f
+2026-12-22 17:52:48.733,120,S3,adaptive,101,K3,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.3, W=1.4s, Occ=0.01)",39d74b489eeb4636a6c7c9c1967d516f
+2026-12-22 17:53:24.667,1500,S3,adaptive,101,K1,MEDIUM,PLAN_LOW,PLAN_MEDIUM,"MEDIUM esigi asildi (Q=5.0, W=8.4s, Occ=0.08, factor=1.00)",39d74b489eeb4636a6c7c9c1967d516f
+2026-12-22 17:53:33.728,1800,S3,adaptive,101,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=2.6, W=3.6s, Occ=0.05)",39d74b489eeb4636a6c7c9c1967d516f
+2026-12-22 17:53:58.165,2760,S3,adaptive,101,K1,MEDIUM,PLAN_LOW,PLAN_MEDIUM,"MEDIUM esigi asildi (Q=4.3, W=5.4s, Occ=0.08, factor=1.00)",39d74b489eeb4636a6c7c9c1967d516f
+2026-12-22 17:54:02.669,2940,S3,adaptive,101,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=2.5, W=4.5s, Occ=0.05)",39d74b489eeb4636a6c7c9c1967d516f
+2026-12-22 17:54:44.059,60,S3,adaptive,2026,K1,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,19b94d89c3424ed683e2df47a0dfea5a
+2026-12-22 17:54:44.069,60,S3,adaptive,2026,K2,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,19b94d89c3424ed683e2df47a0dfea5a
+2026-12-22 17:54:44.082,60,S3,adaptive,2026,K3,MEDIUM,FIXED_28,PLAN_MEDIUM,Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı.,19b94d89c3424ed683e2df47a0dfea5a
+2026-12-22 17:54:45.771,120,S3,adaptive,2026,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=1.5, W=5.9s, Occ=0.02)",19b94d89c3424ed683e2df47a0dfea5a
+2026-12-22 17:54:45.776,120,S3,adaptive,2026,K2,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.3, W=3.0s, Occ=0.01)",19b94d89c3424ed683e2df47a0dfea5a
+2026-12-22 17:54:45.781,120,S3,adaptive,2026,K3,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=0.7, W=7.4s, Occ=0.01)",19b94d89c3424ed683e2df47a0dfea5a
+2026-12-22 17:55:29.649,1860,S3,adaptive,2026,K1,MEDIUM,PLAN_LOW,PLAN_MEDIUM,"MEDIUM esigi asildi (Q=4.2, W=7.1s, Occ=0.07, factor=1.00)",19b94d89c3424ed683e2df47a0dfea5a
+2026-12-22 17:55:32.680,1980,S3,adaptive,2026,K1,LOW,PLAN_MEDIUM,PLAN_LOW,"Dusuk yogunluk (Q=2.1, W=3.8s, Occ=0.05)",19b94d89c3424ed683e2df47a0dfea5a

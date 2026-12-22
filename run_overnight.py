@@ -6,18 +6,16 @@ import statistics
 import time
 from pathlib import Path
 
-from run_experiments import load_experiment_config, prepare, run_case
+from experiment_lock import exclusive_experiment
+from run_experiments import fingerprint, load_experiment_config, prepare, run_case
 
 BASE_SEEDS = [42, 101, 2026]
 EXTRA_SEEDS = [7, 13, 21, 99, 123, 256, 314, 512, 777, 1000, 1337, 2025, 4096]
-REPORT_DIR = Path("report_results")
 OUT_DIR = Path("report_results_overnight")
 RAW_CSV = OUT_DIR / "overnight_raw.csv"
 SUMMARY_MD = OUT_DIR / "overnight_summary.md"
 SUMMARY_CSV = OUT_DIR / "overnight_summary.csv"
 ERR_LOG = OUT_DIR / "overnight_errors.log"
-EXPECTED_BASE_RUNS = 18
-POLL_INTERVAL_SEC = 30
 EST_RUN_MINUTES = 4.5
 MODES = ("fixed", "plan_only", "adaptive")
 
@@ -44,46 +42,22 @@ def parse_until_time(until_str: str, buffer_min: int) -> dt.datetime:
     return target - dt.timedelta(minutes=buffer_min)
 
 
-def count_base_runs() -> int:
-    details = REPORT_DIR / "run_details.csv"
-    if not details.exists():
-        return 0
-    try:
-        with open(details, "r", encoding="utf-8") as f:
-            rows = list(csv.reader(f))
-        return max(0, len(rows) - 1)
-    except Exception:
-        return 0
-
-
-def wait_for_base_experiments(deadline) -> None:
-    summary_csv = REPORT_DIR / "experiment_summary.csv"
-    while True:
-        n = count_base_runs()
-        if n >= EXPECTED_BASE_RUNS and summary_csv.exists():
-            log_msg(f"Temel {n} koşu ve experiment_summary.csv hazır.")
-            break
-        if dt.datetime.now() >= deadline:
-            raise TimeoutError("Temel koşular tamamlanmadan süre doldu.")
-        log_msg(f"Mevcut koşular bekleniyor ({n}/{EXPECTED_BASE_RUNS})...")
-        time.sleep(POLL_INTERVAL_SEC)
-
-
-def completed_rows():
+def completed_rows(signature):
     if not RAW_CSV.exists():
         return {}
     with RAW_CSV.open(encoding="utf-8", newline="") as f:
         return {(int(r["seed"]), r["mode"], r["rep"]): r for r in csv.DictReader(f)
-                if r["status"] == "ok" and r["note"].startswith("run_id=") and r["avg_delay_s"]}
+                if r["status"] == "ok" and r["note"].startswith("run_id=") and r["avg_delay_s"]
+                and r["note"].endswith(" config=" + signature)}
 
 
-def record(seed, mode, scenario, elapsed, metrics, events, run_id):
+def record(seed, mode, scenario, elapsed, metrics, events, run_id, signature):
     # Eski CSV'deki rep 1/2/3 sırasıyla S1/S2/S3'tür. Başarısız eski girdiler dışarıda kalır.
     fields = ["timestamp", "seed", "mode", "rep", "db_name", "duration_s",
               "avg_delay_s", "e2e_anomalies_gt15s", "status", "note"]
     row = [dt.datetime.now().isoformat(timespec="seconds"), seed, mode, scenario[1:], "traffic_db",
            round(elapsed, 2), metrics["avg_wait"], sum(e["e2e_latency_ms"] > 15000 for e in events),
-           "ok", f"run_id={run_id}"]
+           "ok", f"run_id={run_id} config={signature}"]
     with RAW_CSV.open("a", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
         if not f.tell():
@@ -91,8 +65,8 @@ def record(seed, mode, scenario, elapsed, metrics, events, run_id):
         w.writerow(row)
 
 
-def generate_summary():
-    rows = completed_rows()
+def generate_summary(signature):
+    rows = completed_rows(signature)
     lines = ["# Ek deneyler", "", "Her satırda bir senaryo ve kontrol modu için tohum ortalaması yer alır.",
              "", "| Senaryo | Mod | Tohum sayısı | Ortalama bekleme (sn) | Std. sapma (sn) |",
              "|---|---|---:|---:|---:|"]
@@ -121,9 +95,16 @@ def main():
     args = parser.parse_args()
     cfg = load_experiment_config()
     deadline = parse_until_time(args.until, args.buffer_min)
-    if not args.skip_wait and not args.dry_run:
-        wait_for_base_experiments(deadline)
-    done = completed_rows()
+    if args.dry_run:
+        run_pending(args, cfg, deadline)
+    else:
+        with exclusive_experiment(None if args.skip_wait else deadline):
+            run_pending(args, cfg, deadline)
+
+
+def run_pending(args, cfg, deadline):
+    signature = fingerprint(cfg)
+    done = completed_rows(signature)
     prepared = False
     for seed in BASE_SEEDS + EXTRA_SEEDS:
         modes = ("plan_only",) if seed in BASE_SEEDS else MODES
@@ -151,8 +132,8 @@ def main():
                     if attempt == 2:
                         raise
                     continue
-                record(seed, mode, sc, time.monotonic()-start, metrics, events, summary["run_id"])
-                generate_summary()
+                record(seed, mode, sc, time.monotonic()-start, metrics, events, summary["run_id"], signature)
+                generate_summary(signature)
                 break
 
 

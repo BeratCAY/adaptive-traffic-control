@@ -10,7 +10,6 @@ import xml.etree.ElementTree as et
 from contextlib import redirect_stdout
 from itertools import product
 from pathlib import Path
-from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -38,57 +37,81 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(level(q=3.5, current="MEDIUM"), "MEDIUM")
         self.assertEqual(level(q=3), "LOW")
 
-    def test_consecutive_windows_and_run_isolation(self):
-        def msg(run, t, q):
-            return SimpleNamespace(value=dict(run_id=run, intersection_id="K1", sim_time=t,
-                scenario="S1", seed=42, control_mode="adaptive", window_end=datetime.fromtimestamp(t, timezone.utc).isoformat(),
-                source_emitted_at_ms=time.time()*1000, queue_length=q, avg_wait_time=0, occupancy=0))
-        consumer = Mock()
-        consumer.assignment.return_value = {"one"}
-        consumer.__iter__ = Mock(return_value=iter([
-            msg("a", 5, 15), msg("a", 5, 15), msg("a", 15, 15), msg("b", 5, 15), msg("b", 10, 15),
-            msg("b", 15, 0), msg("b", 20, 0), msg("b", 35, 0), msg("b", 40, 0)]))
-        producer = Mock()
-        with patch.dict(os.environ, CONFIG_PATH="config/config.yaml", CONTROL_MODE="adaptive",
-                        SCENARIO="S1", RANDOM_SEED="42"), patch.object(engine, "Path"), \
-             patch.object(engine, "connect_kafka_producer", return_value=producer), \
-             patch.object(engine, "connect_kafka_consumer", return_value=consumer), \
-             patch.object(engine, "connect_clickhouse"):
-            engine.main()
-        emitted = [c.kwargs["value"] for c in producer.send.call_args_list]
-        self.assertEqual([(c["run_id"], c["sim_time"], c["density_level"]) for c in emitted],
-                         [("b", 10, "HIGH"), ("b", 40, "LOW")])
+    def test_consecutive_windows_and_minimum_interval(self):
+        cfg = exp.load_experiment_config()
+        cfg["decision_engine"]["min_control_interval_sec"] = 180
+        controller = engine.WindowController(cfg)
+        def visit(t, q, old="PLAN_MEDIUM"):
+            return controller.decide(dict(control_mode="adaptive",sim_time=t,queue_length=q,
+                                          avg_wait_time=0,occupancy=0,active_plan=old))
+        self.assertEqual(visit(60, 15, "FIXED_28")[:3], ("SWITCH", "MEDIUM", "PLAN_MEDIUM"))
+        self.assertIsNone(visit(60, 15))
+        self.assertEqual(visit(120, 15)[0], "HOLD")
+        self.assertEqual(visit(240, 15)[0], "HOLD")  # kayıp pencere
+        self.assertEqual(visit(300, 15)[:2], ("SWITCH", "HIGH"))
+        self.assertEqual(visit(360, 0, "PLAN_HIGH")[0], "HOLD")
+        self.assertEqual(visit(420, 0, "PLAN_HIGH")[0], "HOLD")
+        self.assertEqual(visit(480, 0, "PLAN_HIGH")[:2], ("SWITCH", "LOW"))
+
+    def test_no_switch_on_fixed_or_last_window(self):
+        for mode,t in [("fixed",60),("adaptive",3600)]:
+            decision = engine.WindowController(CFG).decide(
+                dict(sim_time=t,active_plan="FIXED_28",control_mode=mode))
+            self.assertEqual(decision[:3],("HOLD", "MEDIUM","FIXED_28"))
+
+    def test_feedback_isolates_runs_and_steps(self):
+        run = dict(run_id="x", scenario="S1", seed=42, control_mode="adaptive")
+        def cmd(k, **override):
+            data = dict(run, intersection_id=k, action="HOLD", source_emitted_at_ms=time.time()*1000,
+                        sim_time=60, plan_id="PLAN_LOW")
+            data.update(override)
+            return SimpleNamespace(value=data)
+        consumer=Mock()
+        consumer.poll.return_value={0:[cmd("K1",run_id="old"),cmd("K1",seed=13),cmd("K1",sim_time=120),
+                                      cmd("K2"),cmd("K1"),cmd("K3")]}
+        result=bridge.wait_for_feedback(consumer,run,60,["K1","K2","K3"],1,30000)
+        self.assertEqual(result["K1"]["run_id"],"x")
+        self.assertEqual(result["K1"]["sim_time"],60)
+        self.assertEqual(result["K1"]["seed"],42)
+        consumer.poll.return_value={0:[cmd("K1"),cmd("K1",action="SWITCH")]}
+        with self.assertRaises(ValueError):
+            bridge.wait_for_feedback(consumer,run,60,["K1"],1,30000)
+        with self.assertRaises(TimeoutError):
+            bridge.wait_for_feedback(consumer,run,60,["K1"],0,30000)
+        consumer.poll.return_value={0:[cmd("K1",source_emitted_at_ms=0)]}
+        with self.assertRaises(TimeoutError):
+            bridge.wait_for_feedback(consumer,run,60,["K1"],1,1000)
 
     def test_green_budget_and_bounds(self):
         for plan, n in product(DE["signal_plans"].values(), range(1, 8)):
             phases = list(range(n))
             for loads in (None, dict.fromkeys(phases, 0), {i: 10 ** i for i in phases}):
                 result = bridge.allocate_green_durations(phases, plan, loads)
-                self.assertEqual(sum(result.values()), plan["main_green_sec"] + (n-1)*plan["side_green_sec"])
+                self.assertEqual(sum(result.values()), n*plan["green_sec"])
                 self.assertTrue(all(plan["min_green_sec"] <= t <= plan["max_green_sec"] for t in result.values()))
 
     def test_clickhouse_missing_window(self):
         cfg = exp.load_experiment_config()
         cfg["experiment"]["drain_timeout_sec"] = 0
-        row = dict(ch_window_rows=3, distinct_windows=3, samples=5, junctions=3)
+        row = dict(invalid=0, ch_window_rows=3, distinct_windows=3, samples=180, junctions=3)
         with patch.object(exp, "query_clickhouse", return_value=[row]), self.assertRaises(TimeoutError):
-            exp.read_metrics(cfg, dict(run_id="f"*32, expected_records=3))
+            exp.read_metrics(cfg, dict(run_id="f"*32, expected_records=10800))
 
     def test_closed_windows(self):
-        row = dict(ch_window_rows=6, distinct_windows=6, samples=6, junctions=3, last_ms=2500)
-        summary = dict(run_id="a"*32, expected_records=3, first_emitted_at_ms=1000, plan_updates_count=0)
+        row = dict(invalid=0, ch_window_rows=180, distinct_windows=180, samples=10800, junctions=3, last_ms=2500)
+        summary = dict(run_id="a"*32, expected_records=10800, first_emitted_at_ms=1000, plan_updates_count=0)
         with patch.object(exp, "query_clickhouse", side_effect=[[row], []]):
             exp.read_metrics(CFG, summary)
-        self.assertEqual(summary["processed_records"], 3)
-        self.assertEqual(summary["spark_records_per_sec"], 2)
+        self.assertEqual(summary["processed_records"], 10800)
+        self.assertEqual(summary["spark_records_per_sec"], 7200)
 
     def test_duplicate_windows(self):
-        row = dict(ch_window_rows=6, distinct_windows=5, samples=6, junctions=3)
+        row = dict(invalid=0, ch_window_rows=6, distinct_windows=5, samples=6, junctions=3)
         with patch.object(exp, "query_clickhouse", return_value=[row]), self.assertRaises(RuntimeError):
-            exp.read_metrics(CFG, dict(run_id="a"*32, expected_records=3))
+            exp.read_metrics(CFG, dict(run_id="a"*32, expected_records=10800))
 
     def test_overnight_plan_only(self):
-        case = dict(scenario="S2", seed=42, control_mode="adaptive", adaptive_split=False,
+        case = dict(scenario="S2", seed=42, control_mode="adaptive", adaptive_split=False, fixed_green_sec=28,
                     expected_records=10800, acked_records=10800, failed_records=0)
         with patch.object(exp, "run_cmd"), patch.object(exp, "wait_for_services_ready"), \
              patch.object(exp, "run_bridge_and_capture_summary", return_value=case) as start, \
@@ -129,7 +152,7 @@ class ControlTests(unittest.TestCase):
         # Gerçek SUMO ile kısa çalışma. Kafka ve ClickHouse yerine bellek içi karşılıklar.
         with tempfile.TemporaryDirectory(dir="sumo_net") as out:
             cfg = exp.load_experiment_config()
-            cfg["simulation"].update(duration_sec=60, generated_dir=out, realtime_step_delay_sec=0)
+            cfg["simulation"].update(duration_sec=120, generated_dir=out, realtime_step_delay_sec=0)
             generate_scenario_files("S1", 42, out)
             for mode in ["fixed", "adaptive"]:
                 sent = []
@@ -139,27 +162,32 @@ class ControlTests(unittest.TestCase):
                     ack = Mock()
                     ack.add_callback.side_effect = lambda f: f(None)
                     return ack
-                def listen(broker, topic, group, queue, stop):
-                    while not sent and not stop.is_set():
-                        time.sleep(.001)
-                    for rid, level in [("wrong", "LOW"), (sent[0]["run_id"], "HIGH")]:
-                        queue.put(dict(run_id=rid, scenario="S1", control_mode="adaptive", seed=42,
-                                       source_emitted_at_ms=time.time()*1000, intersection_id="K1",
-                                       density_level=level, reason="test"))
+                def feedback(timeout_ms):
+                    latest = sent[-1]
+                    step = latest["sim_time"]
+                    do_change = mode == "adaptive" and step == 60
+                    return {0:[SimpleNamespace(value=dict(
+                        run_id=latest["run_id"], scenario="S1", control_mode=mode, seed=42,
+                        sim_time=step, source_emitted_at_ms=time.time()*1000, intersection_id=k,
+                        density_level="MEDIUM", action="SWITCH" if do_change else "HOLD",
+                        plan_id="PLAN_MEDIUM" if mode=="adaptive" else "FIXED_28",
+                        reason="test")) for k in ("K1", "K2", "K3")]}
+                consumer = Mock()
+                consumer.poll.side_effect = feedback
                 buf = io.StringIO()
                 with patch.dict(os.environ, CONTROL_MODE=mode, SCENARIO="S1", RANDOM_SEED="42", ADAPTIVE_SPLIT=""), \
                      patch.object(bridge, "load_yaml", return_value=cfg), \
-                     patch.object(bridge, "seconds", return_value=0), \
                      patch.object(bridge, "connect_kafka_producer", return_value=Mock(send=send)), \
                      patch.object(bridge, "connect_clickhouse", return_value=db), \
-                     patch.object(bridge, "start_command_listener", side_effect=listen), redirect_stdout(buf):
+                     patch.object(bridge, "open_feedback_consumer", return_value=consumer), redirect_stdout(buf):
                     bridge.main()
                 summary = exp.extract_summary_from_text(buf.getvalue())
-                self.assertEqual(summary["acked_records"], 180)
-                self.assertEqual(summary["plan_updates_count"], int(mode == "adaptive"))
-                self.assertEqual(db.insert.call_count, int(mode == "adaptive"))
-                self.assertEqual(sent[-4]["active_plan"], "PLAN_HIGH" if mode == "adaptive" else "PLAN_MEDIUM")
-                self.assertNotIn("intersection_id", sent[-1])
+                self.assertEqual(summary["acked_records"], 360)
+                self.assertEqual(summary["plan_updates_count"], 3 * int(mode == "adaptive"))
+                self.assertEqual(db.insert.call_count, 3 * int(mode == "adaptive"))
+                self.assertEqual(sent[-1]["active_plan"], "PLAN_MEDIUM" if mode == "adaptive" else "FIXED_28")
+                self.assertEqual(sent[179]["active_plan"], "FIXED_28")
+                self.assertEqual(consumer.poll.call_count, 2)
 
 
 if __name__ == "__main__":

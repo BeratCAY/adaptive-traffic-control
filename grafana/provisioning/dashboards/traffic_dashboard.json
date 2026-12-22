@@ -215,6 +215,70 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Son 12 koşu · zaman filtresinden bağımsız",
+      "description": "İlk penceresi sabit planla başlayan koşular. Satırlar devam eden bir koşu için kısmi değerler içerir. Başlangıç ve son ölçüm saatlerini kullanarak üstteki grafikleri aynı zaman aralığına alabilirsiniz.",
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 12
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-traffic"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "queryType": "sql",
+          "rawSql": "SELECT\n    min(window_start) AS \"Başlangıç\", max(window_end) AS \"Son ölçüm\",\n    any(scenario) AS Senaryo, any(control_mode) AS Mod, any(seed) AS Tohum,\n    argMin(active_plan,sim_time) AS \"İlk plan\", max(sim_time) AS Sim_sn,\n    uniqExact(intersection_id) AS \"Kavşak\", count() AS Pencere,\n    sum(sample_count) AS \"Kayıt\", round(avg(queue_length),2) AS Kuyruk,\n    round(avg(avg_wait_time),2) AS Bekleme_sn, sum(throughput) AS \"Geçiş\",\n    sum(stop_count) AS \"Duruş\"\nFROM traffic_db.intersection_metrics\nWHERE run_id != ''\nGROUP BY run_id\nHAVING startsWith(argMin(active_plan,sim_time), 'FIXED_')\nORDER BY max(window_end) DESC LIMIT 12",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Başlangıç"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              },
+              {
+                "id": "custom.width",
+                "value": 180
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Son ölçüm"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsIso"
+              },
+              {
+                "id": "custom.width",
+                "value": 180
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

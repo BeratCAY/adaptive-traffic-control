@@ -4,7 +4,6 @@ import math
 from pathlib import Path
 from uuid import uuid4
 import os
-import queue
 import threading
 import time
 from collections import deque
@@ -13,7 +12,7 @@ from datetime import datetime, timezone
 import clickhouse_connect
 import traci
 import yaml
-from kafka import KafkaConsumer, KafkaProducer
+from kafka import KafkaConsumer, KafkaProducer, TopicPartition
 
 
 def load_yaml(path):
@@ -153,7 +152,7 @@ def allocate_green_durations(
     if n == 0:
         return {}
 
-    total_green = int(round(float(plan_cfg["main_green_sec"]) + max(n - 1, 0) * float(plan_cfg["side_green_sec"])))
+    total_green = int(plan_cfg["green_sec"]) * n
 
     if not adaptive_split or not phase_loads:
         base_dur = total_green // n
@@ -330,31 +329,54 @@ def apply_signal_plan_to_tls(
     return True, split_summary
 
 
-def start_command_listener(bootstrap_servers, topic, group_id, cmd_queue, stop_event):
-    run_group_id = f"{group_id}-{int(time.time() * 1000)}"
+def open_feedback_consumer(bootstrap_servers, topic, group_id):
     consumer = KafkaConsumer(
-        topic,
         bootstrap_servers=bootstrap_servers,
         value_deserializer=lambda m: json.loads(m.decode("utf-8")),
-        auto_offset_reset="latest",
         enable_auto_commit=False,
-        group_id=run_group_id,
-        consumer_timeout_ms=500,
+        group_id=group_id,
     )
-    print(f"[OK] Sinyal komut dinleyicisi aktif: {topic} (group={run_group_id})", flush=True)
-    try:
-        while not stop_event.is_set():
-            for msg in consumer:
-                if stop_event.is_set():
-                    break
-                cmd_queue.put(msg.value)
-    finally:
-        consumer.close()
+    partitions = [TopicPartition(topic, i) for i in sorted(consumer.partitions_for_topic(topic) or [])]
+    if not partitions:
+        raise RuntimeError(f"Komut kanalı hazır değil: {topic}")
+    consumer.assign(partitions)
+    consumer.seek_to_end(*partitions)
+    for partition in partitions:
+        consumer.position(partition)
+    return consumer
 
 
-def seconds(interval):
-    value, unit = interval.split()
-    return float(value) * {"second": 1, "minute": 60, "millisecond": 0.001}[unit.rstrip("s")]
+def wait_for_feedback(consumer, run, sim_time, intersections, timeout_sec, max_age_ms):
+    """Bir sonraki SUMO adımından önce bu pencereye ait tüm yanıtları bekle."""
+    deadline = time.monotonic() + timeout_sec
+    expected = set(intersections)
+    replies = {}
+    while len(replies) < len(expected):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            missing = sorted(expected - replies.keys())
+            raise TimeoutError(f"Karar zaman aşımı t={sim_time} eksik={missing}")
+        for messages in consumer.poll(timeout_ms=max(1, min(500, int(remaining * 1000)))).values():
+            for msg in messages:
+                cmd = msg.value
+                key = cmd.get("intersection_id")
+                if key not in expected or any(cmd.get(k) != v for k, v in run.items()):
+                    continue
+                if cmd.get("sim_time") != sim_time:
+                    continue
+                if not 0 <= time.time() * 1000 - cmd["source_emitted_at_ms"] <= max_age_ms:
+                    raise TimeoutError(f"Süresi geçmiş karar: {key} t={sim_time}")
+                if cmd.get("action") not in ("SWITCH", "HOLD"):
+                    raise ValueError("Bilinmeyen komut")
+                if key in replies and replies[key] != cmd:
+                    raise ValueError(f"Çelişen karar: {key} t={sim_time}")
+                replies[key] = cmd
+    return replies
+
+
+def fixed_plan(seconds, yellow):
+    return dict(plan_id=f"FIXED_{seconds}", green_sec=seconds, yellow_sec=yellow,
+                min_green_sec=seconds, max_green_sec=seconds)
 
 
 def main():
@@ -386,13 +408,21 @@ def main():
     )
 
     duration_sec = int(sim_cfg["duration_sec"])
-    step_delay = float(sim_cfg.get("realtime_step_delay_sec", 0.05))
+    step_delay = float(os.getenv("STEP_DELAY_SEC") or sim_cfg["realtime_step_delay_sec"])
+    span = int(cfg["spark"]["simulation_window_sec"])
+    dt = float(sim_cfg["step_length_sec"])
+    if span <= 0 or dt <= 0 or span % dt or duration_sec % span or step_delay < 0:
+        raise ValueError("Geçersiz pencere, simülasyon süresi veya adım ayarı.")
+    window_steps = int(span / dt)
+    timeout_sec = float(sim_cfg["feedback_timeout_sec"])
     waiting_time_memory = int(sim_cfg.get("waiting_time_memory_sec", 1000))
     stopped_speed_thr = float(sim_cfg.get("stopped_speed_threshold_mps", 0.1))
     generated_dir = sim_cfg.get("generated_dir", "/app/sumo_net/generated")
-    baseline_level = sim_cfg.get("baseline_plan", "MEDIUM").upper()
+    baseline = fixed_plan(int(os.getenv("FIXED_GREEN_SEC") or sim_cfg["fixed_green_sec"]),
+                          int(sim_cfg["fixed_yellow_sec"]))
+    if baseline["green_sec"] <= 0:
+        raise ValueError("Sabit yeşil süresi pozitif olmalı.")
 
-    rebalance_interval = float(de_cfg.get("min_control_interval_sec", 30.0))
     plans_cfg = de_cfg["signal_plans"]
     adaptive_split_enabled = bool(split_cfg.get("enabled", True))
     split_override = os.getenv("ADAPTIVE_SPLIT", "").strip().lower()
@@ -408,6 +438,8 @@ def main():
 
     producer = connect_kafka_producer(kafka_broker)
     ch_client = connect_clickhouse(ch_host, ch_port, ch_db)
+    feedback = open_feedback_consumer(kafka_broker, cmd_topic, actuator_group_id)
+    run = dict(run_id=run_id, scenario=scenario, control_mode=control_mode, seed=seed)
 
     sumocfg_path = f"{generated_dir}/{scenario}_seed{seed}.sumocfg"
     route_path = Path(generated_dir) / f"{scenario}_seed{seed}.rou.xml"
@@ -431,16 +463,14 @@ def main():
         intersections,
         rolling_window_sec=rolling_window_sec,
     )
-    active_plan_levels = {}
     active_plans = {}
-    last_rebalance_sim = {}
     prev_incoming_vehicles = {k: set() for k in intersections}
     prev_stopped_vehicles = {k: set() for k in intersections}
 
     for k_id, info in intersections.items():
         applied, _ = apply_signal_plan_to_tls(
             info["tls_id"],
-            plans_cfg[baseline_level],
+            baseline,
             phase_meta=phase_meta_by_k.get(k_id),
             lane_history=lane_history,
             adaptive_split=False,
@@ -451,21 +481,11 @@ def main():
         )
         if not applied:
             raise RuntimeError(f"{k_id} başlangıç planı uygulanamadı.")
-        active_plan_levels[k_id] = baseline_level
-        active_plans[k_id] = plans_cfg[baseline_level]["plan_id"]
-        last_rebalance_sim[k_id] = 0.0
+        active_plans[k_id] = baseline["plan_id"]
 
-    cmd_queue = queue.Queue()
-    stop_event = threading.Event()
-    listener_thread = None
-    if control_mode == "adaptive":
-        listener_thread = threading.Thread(
-            target=start_command_listener,
-            args=(kafka_broker, cmd_topic, actuator_group_id, cmd_queue, stop_event),
-            daemon=True,
-        )
-        listener_thread.start()
-
+    # Gerçek olay zamanı ayrıca saklanır. Spark için ilk simülasyon adımını
+    # pencere başına hizala. Böylece makine hızı ve başlatma anı kararı etkilemez.
+    anchor = int(time.time() // span) * span
     delivery_lock = threading.Lock()
     acked_records = 0
     failed_records = 0
@@ -518,109 +538,6 @@ def main():
             for vid in departed_ids:
                 depart_times[vid] = sim_time
 
-            if control_mode == "adaptive":
-                while not cmd_queue.empty():
-                    cmd = cmd_queue.get_nowait()
-                    raw_emitted = cmd.get("source_emitted_at_ms")
-                    source_emitted_ms = float(raw_emitted) if raw_emitted is not None else emitted_at_ms
-                    cmd_age_ms = (time.time() * 1000.0) - source_emitted_ms
-                    cmd_scenario = str(cmd.get("scenario", "")).upper()
-                    cmd_mode = str(cmd.get("control_mode", "")).lower()
-                    cmd_seed = cmd.get("seed")
-                    if (
-                        cmd.get("run_id") != run_id
-                        or cmd_scenario != scenario
-                        or cmd_mode != control_mode
-                        or cmd_seed is None
-                        or int(cmd_seed) != seed
-                        or not 0 <= cmd_age_ms <= max_age_ms
-                    ):
-                        print(
-                            f"[SKIP] Eski/uyumsuz komut atlandi | cmd=({cmd_scenario},{cmd_mode},{cmd_seed}) "
-                            f"beklenen=({scenario},{control_mode},{seed}) | yas={cmd_age_ms:.0f}ms",
-                            flush=True,
-                        )
-                        continue
-
-                    target_k = cmd.get("intersection_id")
-                    density_level = cmd.get("density_level", "MEDIUM").upper()
-
-                    if target_k in intersections and density_level in plans_cfg:
-                        tls_id = intersections[target_k]["tls_id"]
-                        plan_obj = plans_cfg[density_level]
-                        applied, split_info = apply_signal_plan_to_tls(
-                            tls_id,
-                            plan_obj,
-                            phase_meta=phase_meta_by_k.get(target_k),
-                            lane_history=lane_history,
-                            adaptive_split=adaptive_split_enabled,
-                            force_update=True,
-                            min_samples_for_split=min_samples_for_split,
-                            blend_alpha=split_blend_alpha,
-                            min_diff_sec=split_min_diff_sec,
-                        )
-                        if applied:
-                            previous_plan = active_plans[target_k]
-                            plan_updates_count += 1
-                            active_plan_levels[target_k] = density_level
-                            active_plans[target_k] = plan_obj["plan_id"]
-                            last_rebalance_sim[target_k] = sim_time
-                            e2e_latency_ms = max(0.0, (time.time() * 1000.0) - source_emitted_ms)
-                            elapsed_now = max(time.monotonic() - run_start_wall, 0.001)
-                            with delivery_lock:
-                                current_rps = acked_records / elapsed_now
-
-                            ch_client.insert(
-                                latency_table,
-                                [[
-                                    run_id, sim_time, previous_plan, plan_obj["plan_id"], cmd["reason"],
-                                    datetime.now(timezone.utc),
-                                    scenario,
-                                    control_mode,
-                                    seed,
-                                    target_k,
-                                    float(e2e_latency_ms),
-                                    float(round(current_rps, 2)),
-                                ]],
-                                column_names=[
-                                    "run_id", "sim_time", "previous_plan", "new_plan", "reason",
-                                    "event_time",
-                                    "scenario",
-                                    "control_mode",
-                                    "seed",
-                                    "intersection_id",
-                                    "e2e_latency_ms",
-                                    "records_per_sec",
-                                ],
-                            )
-                            print(
-                                f"[PLAN] t={int(sim_time)}s | {target_k}: {plan_obj['plan_id']} | Split={split_info}",
-                                flush=True,
-                            )
-
-                if adaptive_split_enabled:
-                    for k_id, info in intersections.items():
-                        if sim_time - last_rebalance_sim[k_id] >= rebalance_interval:
-                            plan_obj = plans_cfg[active_plan_levels[k_id]]
-                            applied, split_info = apply_signal_plan_to_tls(
-                                info["tls_id"],
-                                plan_obj,
-                                phase_meta=phase_meta_by_k.get(k_id),
-                                lane_history=lane_history,
-                                adaptive_split=True,
-                                force_update=False,
-                                min_samples_for_split=min_samples_for_split,
-                                blend_alpha=split_blend_alpha,
-                                min_diff_sec=split_min_diff_sec,
-                            )
-                            last_rebalance_sim[k_id] = sim_time
-                            if applied:
-                                split_updates_count += 1
-                                print(
-                                    f"[SPLIT] t={int(sim_time)}s | {k_id}: {plan_obj['plan_id']} | Split={split_info}",
-                                    flush=True,
-                                )
-
             for k_id, info in intersections.items():
                 in_edges = info["incoming_edges"]
                 current_vehs = set()
@@ -665,6 +582,7 @@ def main():
                 payload = {
                     "run_id": run_id,
                     "event_time": now_utc.isoformat(),
+                    "sim_event_time": datetime.fromtimestamp(anchor + step * dt, timezone.utc).isoformat(),
                     "emitted_at_ms": emitted_at_ms,
                     "sim_time": sim_time,
                     "scenario": scenario,
@@ -693,6 +611,51 @@ def main():
                     completed_travel_times.append(sim_time - dep_t)
 
             step += 1
+            if step % window_steps == 0:
+                producer.flush(timeout=15)
+                replies = wait_for_feedback(feedback, run, sim_time, intersections, timeout_sec, max_age_ms)
+                for k_id, info in intersections.items():
+                    cmd = replies[k_id]
+                    switch = cmd["action"] == "SWITCH"
+                    previous = active_plans[k_id]
+                    if control_mode == "fixed" or sim_time >= duration_sec:
+                        if switch or cmd["plan_id"] != previous:
+                            raise ValueError("Sabit mod veya koşu sonu için geçersiz plan değişimi.")
+                        continue
+
+                    plan = plans_cfg[cmd["density_level"]]
+                    if cmd["plan_id"] != plan["plan_id"] or switch != (previous != cmd["plan_id"]):
+                        raise ValueError(f"Plan tutarsızlığı: {k_id}")
+                    if not switch and not adaptive_split_enabled:
+                        continue
+                    applied, split_info = apply_signal_plan_to_tls(
+                        info["tls_id"], plan, phase_meta_by_k[k_id], lane_history,
+                        adaptive_split=adaptive_split_enabled, force_update=switch,
+                        min_samples_for_split=min_samples_for_split, blend_alpha=split_blend_alpha,
+                        min_diff_sec=split_min_diff_sec,
+                    )
+                    if switch:
+                        if not applied:
+                            raise RuntimeError(f"TraCI planı uygulayamadı: {k_id}")
+                        plan_updates_count += 1
+                        active_plans[k_id] = plan["plan_id"]
+                        applied_at = datetime.now(timezone.utc)
+                        latency = applied_at.timestamp() * 1000 - cmd["source_emitted_at_ms"]
+                        rate = acked_records / max(time.monotonic() - run_start_wall, 0.001)
+                        ch_client.insert(
+                            latency_table,
+                            [[run_id, sim_time, previous, plan["plan_id"], cmd["reason"], applied_at,
+                              scenario, control_mode, seed, k_id, latency, round(rate, 2)]],
+                            column_names=["run_id", "sim_time", "previous_plan", "new_plan", "reason",
+                                          "event_time", "scenario", "control_mode", "seed",
+                                          "intersection_id", "e2e_latency_ms", "records_per_sec"],
+                        )
+                    elif applied:
+                        split_updates_count += 1
+                    if applied:
+                        tag = "PLAN" if switch else "SPLIT"
+                        print(f"[{tag}] t={sim_time:g}s | {k_id}: {plan['plan_id']} | Split={split_info}", flush=True)
+
             if step % 300 == 0:
                 print(
                     f"[RUN] SimTime={int(sim_time)}/{duration_sec}s | Mod={control_mode} | AktifPlanlar={active_plans}",
@@ -704,22 +667,9 @@ def main():
 
         producer.flush(timeout=15)
         wall_duration_sec = max(time.monotonic() - run_start_wall, 0.001)
-        stop_event.set()
-        # Gerçek saat ilerledikçe son iki pencereyi kapat. Bu iletiler ölçüm
-        # değildir, ACK sayacına veya ClickHouse istatistiklerine katılmaz.
-        spark = cfg["spark"]
-        drain_seconds = sum(seconds(spark[k]) for k in (
-            "window_duration", "watermark_delay", "trigger_interval"
-        ))
-        time.sleep(drain_seconds)
-        producer.send(raw_topic, value={
-            "run_id": run_id, "event_time": datetime.now(timezone.utc).isoformat(),
-        }).get(timeout=15)
 
     finally:
-        stop_event.set()
-        if listener_thread is not None:
-            listener_thread.join(timeout=2.0)
+        feedback.close()
         try:
             producer.flush(timeout=15)
             producer.close()
@@ -761,6 +711,8 @@ def main():
             "run_id": run_id,
             "first_emitted_at_ms": first_emitted_at_ms,
             "route_sha256": route_sha256,
+            "fixed_green_sec": baseline["green_sec"],
+            "window_sim_sec": span,
             "adaptive_split": adaptive_split_enabled,
             "scenario": scenario,
             "control_mode": control_mode,

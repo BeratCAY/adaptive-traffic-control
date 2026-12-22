@@ -1,0 +1,23 @@
+{
+  "fingerprint": "1d738b1534d203cffe73fc5efc4426f2ba8f3e88a621688a71174137ea78271e",
+  "scenarios": [
+    "S1",
+    "S2",
+    "S3"
+  ],
+  "modes": [
+    "fixed",
+    "adaptive"
+  ],
+  "seeds": [
+    42,
+    101,
+    2026
+  ],
+  "intersections": [
+    "K1",
+    "K2",
+    "K3"
+  ],
+  "fixed_green_sec": 28
+}

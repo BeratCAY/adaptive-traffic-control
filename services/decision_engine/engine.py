@@ -99,6 +99,49 @@ def evaluate_density_with_hysteresis(metrics, current_level, thresholds, hystere
     )
 
 
+class WindowController:
+    """Bir kavşağın ardışık ve eksiksiz simülasyon pencerelerini değerlendirir."""
+
+    def __init__(self, cfg):
+        self.settings = cfg["decision_engine"]
+        self.step = int(cfg["spark"]["simulation_window_sec"])
+        self.last = cfg["simulation"]["duration_sec"]
+        self.level = cfg["simulation"]["initial_density"]
+        self.last_step = 0
+        self.last_change = -float(self.settings["min_control_interval_sec"])
+        self.candidate = None
+        self.confirmed = 0
+
+    def decide(self, msg):
+        t = float(msg["sim_time"])
+        if t <= self.last_step:
+            return None
+        if t != self.last_step + self.step:
+            self.confirmed = 0
+        self.last_step = t
+        old = msg["active_plan"]
+        if msg["control_mode"] == "fixed" or t >= self.last:
+            return "HOLD", self.level, old, "Sabit kontrol veya koşu sonu"
+
+        level, reason = evaluate_density_with_hysteresis(
+            msg, self.level, self.settings["thresholds"], self.settings["hysteresis_ratio"]
+        )
+        self.confirmed = self.confirmed + 1 if level == self.candidate else 1
+        self.candidate = level
+        if (level != self.level
+                and self.confirmed >= self.settings["consecutive_windows_required"]
+                and t - self.last_change >= self.settings["min_control_interval_sec"]):
+            self.level = level
+            self.confirmed = 0
+        plan = self.settings["signal_plans"][self.level]["plan_id"]
+        if old == plan:
+            return "HOLD", self.level, plan, reason
+        if t == self.step and level != self.level:
+            reason = "Ortak başlangıç penceresi bitti. Aday yoğunluk henüz doğrulanmadı."
+        self.last_change = t
+        return "SWITCH", self.level, plan, reason
+
+
 def main():
     ready = Path("/tmp/stream-ready")
     ready.unlink(missing_ok=True)
@@ -126,16 +169,8 @@ def main():
         "decision_engine", "decision-engine-group"
     )
 
-    consecutive_req = int(de_cfg["consecutive_windows_required"])
-    min_interval_sec = float(de_cfg["min_control_interval_sec"])
-    hysteresis_ratio = float(de_cfg["hysteresis_ratio"])
-    slide, unit = cfg["spark"]["slide_duration"].split()
-    slide_sec = float(slide) * {"second": 1, "minute": 60, "millisecond": 0.001}[unit.rstrip("s")]
     max_age_ms = float(de_cfg["max_message_age_sec"]) * 1000
-    thresholds = de_cfg["thresholds"]
-    signal_plans = de_cfg["signal_plans"]
-    baseline_level = cfg["simulation"].get("baseline_plan", "MEDIUM").upper()
-
+    intersections = set(cfg["simulation"]["intersections"])
     producer = connect_kafka_producer(kafka_broker)
     consumer = connect_kafka_consumer(kafka_broker, windowed_topic, consumer_group_id)
     ch_client = connect_clickhouse(ch_host, ch_port, ch_db)
@@ -148,151 +183,51 @@ def main():
         consumer.position(partition)
     ready.touch()
 
-    print(
-        f"[OK] Decision Engine hazir | Mod: {control_mode} | SenaryoFiltre: {env_scenario or 'ALL'} "
-        f"| SeedFiltre: {env_seed if env_seed is not None else 'ALL'} | Hysteresis: %{int(hysteresis_ratio * 100)}",
-        flush=True,
-    )
-
+    print(f"[OK] Decision Engine hazir | Mod: {control_mode}", flush=True)
     for message in consumer:
         msg = message.value
         k_id = msg.get("intersection_id")
         run_id = msg.get("run_id")
-        if not k_id or not run_id or control_mode != "adaptive":
+        if not run_id or k_id not in intersections or msg.get("control_mode") != control_mode:
+            continue
+        if env_scenario and msg["scenario"] != env_scenario:
+            continue
+        if env_seed is not None and int(msg["seed"]) != env_seed:
+            continue
+        source_ms = float(msg["source_emitted_at_ms"])
+        if not 0 <= time.time() * 1000 - source_ms <= max_age_ms:
             continue
 
-        msg_mode = str(msg.get("control_mode", control_mode)).lower()
-        msg_scenario = str(msg.get("scenario", "S1")).upper()
-        msg_seed = int(msg.get("seed", 42))
-
-        if msg_mode != control_mode:
-            continue
-        if env_scenario and msg_scenario != env_scenario:
-            continue
-        if env_seed is not None and msg_seed != env_seed:
-            continue
-
-        raw_emitted = msg.get("source_emitted_at_ms")
-        source_emitted_ms = float(raw_emitted) if raw_emitted is not None else (time.time() * 1000.0)
-        msg_age_ms = (time.time() * 1000.0) - source_emitted_ms
-        if not 0 <= msg_age_ms <= max_age_ms:
-            continue
-
-        run_key = (run_id, msg_scenario, msg_mode, msg_seed)
-        sim_time = float(msg.get("sim_time", 0.0))
-        window_end = str(msg.get("window_end", ""))
-
-        key = (k_id, run_key)
+        key = (run_id, msg["scenario"], control_mode, msg["seed"], k_id)
         if key not in state:
-            state = {k: v for k, v in state.items() if time.monotonic() - v["seen"] <= max_age_ms}
-            state[key] = {
-                "current_level": baseline_level,
-                "candidate_level": None,
-                "consecutive_count": 0,
-                "last_window_end": "",
-                "max_sim_time": -1.0,
-                "last_change_sim_time": -min_interval_sec,
-            }
-
-        st = state[key]
-        st["seen"] = time.monotonic()
-        if sim_time < st["max_sim_time"]:
-            continue
-        if not window_end:
-            continue
-        end = datetime.fromisoformat(window_end)
-        if st["last_window_end"]:
-            gap = (end - st["last_window_end"]).total_seconds()
-            if gap <= 0:
-                continue
-            if gap > slide_sec:
-                st["consecutive_count"] = 0
-        st["last_window_end"] = end
-        if sim_time > st["max_sim_time"]:
-            st["max_sim_time"] = sim_time
-
-        evaluated_level, reason = evaluate_density_with_hysteresis(
-            msg,
-            st["current_level"],
-            thresholds,
-            hysteresis_ratio,
-        )
-
-        if evaluated_level == st["candidate_level"]:
-            st["consecutive_count"] += 1
+            state = {k: v for k, v in state.items() if time.monotonic() - v[0] <= max_age_ms / 1000}
+            controller = WindowController(cfg)
         else:
-            st["candidate_level"] = evaluated_level
-            st["consecutive_count"] = 1
+            controller = state[key][1]
+        state[key] = (time.monotonic(), controller)
+        result = controller.decide(msg)
+        if result is None:
+            continue
 
-        elapsed_since_change = sim_time - st["last_change_sim_time"]
-
-        if (
-            st["candidate_level"] != st["current_level"]
-            and st["consecutive_count"] >= consecutive_req
-            and elapsed_since_change >= min_interval_sec
-        ):
-            prev_level = st["current_level"]
-            new_level = st["candidate_level"]
-            prev_plan_id = signal_plans[prev_level]["plan_id"]
-            new_plan_id = signal_plans[new_level]["plan_id"]
-
-            st["current_level"] = new_level
-            st["candidate_level"] = None
-            st["last_change_sim_time"] = sim_time
-            st["consecutive_count"] = 0
-
-            now_utc = datetime.now(timezone.utc)
-
-            command_payload = {
-                "run_id": run_id,
-                "event_time": now_utc.isoformat(),
-                "sim_time": sim_time,
-                "scenario": msg_scenario,
-                "control_mode": control_mode,
-                "seed": msg_seed,
-                "intersection_id": k_id,
-                "density_level": new_level,
-                "plan_id": new_plan_id,
-                "source_emitted_at_ms": source_emitted_ms,
-                "reason": reason,
-            }
-            producer.send(cmd_topic, value=command_payload).get(timeout=15)
-
+        action, level, plan, reason = result
+        now = datetime.now(timezone.utc)
+        payload = {k: msg[k] for k in ("run_id", "sim_time", "scenario", "control_mode", "seed",
+                                         "intersection_id", "source_emitted_at_ms")}
+        payload.update(action=action, event_time=now.isoformat(), density_level=level,
+                       plan_id=plan, reason=reason)
+        # HOLD yanıtı da gereklidir. Köprü her pencerenin tamamlandığını doğrular.
+        producer.send(cmd_topic, value=payload).get(timeout=15)
+        if action == "SWITCH":
+            previous = msg["active_plan"]
             ch_client.insert(
                 changes_table,
-                [[
-                    run_id,
-                    now_utc,
-                    sim_time,
-                    msg_scenario,
-                    control_mode,
-                    msg_seed,
-                    k_id,
-                    new_level,
-                    prev_plan_id,
-                    new_plan_id,
-                    reason,
-                ]],
-                column_names=[
-                    "run_id",
-                    "event_time",
-                    "sim_time",
-                    "scenario",
-                    "control_mode",
-                    "seed",
-                    "intersection_id",
-                    "density_level",
-                    "previous_plan",
-                    "new_plan",
-                    "reason",
-                ],
+                [[run_id, now, msg["sim_time"], msg["scenario"], control_mode, msg["seed"],
+                  k_id, level, previous, plan, reason]],
+                column_names=["run_id", "event_time", "sim_time", "scenario", "control_mode",
+                              "seed", "intersection_id", "density_level", "previous_plan",
+                              "new_plan", "reason"],
             )
-
-            print(
-                f"[SWITCH] t={int(sim_time)}s | {msg_scenario}/s{msg_seed} | {k_id}: "
-                f"{prev_plan_id} -> {new_plan_id} | {reason}",
-                flush=True,
-            )
+            print(f"[SWITCH] t={msg['sim_time']}s | {k_id}: {previous} -> {plan} | {reason}", flush=True)
 
 
 if __name__ == "__main__":

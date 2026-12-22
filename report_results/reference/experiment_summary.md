@@ -51,6 +51,5 @@ Her tohum eşit ağırlıklıdır. Yüzdeler tabloda gösterilen ortalamalar üz
 - **Yüzde (%) işaret kuralı:** Kuyruk, Bekleme, Seyahat, Duruş ve Doluluk sütunlarında **pozitif (`+`) değer azalma/iyileşmeyi**, Throughput ve Hız sütunlarında **pozitif (`+`) değer artış/iyileşmeyi** ifade eder.
 - **Sağkalım yanlılığı (right-censoring):** `Ort. Seyahat (sn)` yalnızca simülasyonu tamamlayan (`arrived`) araçlar üzerinden hesaplanır. Bölüm 2'deki `Ort. Seyahat (Kalanlar Dâhil, sn)` ise simülasyon sonunda ağda kalan araçların geçen süresini alt sınır olarak içerir.
 - **Süreklilik kapsamı:** `Producer ACK (%)` yalnızca `SUMO -> Kafka Producer` iletimini ölçer. `Spark -> ClickHouse` hattı ayrıca `Ort. CH Pencere Satırı` sütunuyla doğrulanır.
-- **Uçtan uca (E2E) gecikme tabanı:** Yalnızca merkezi `[PLAN]` geçiş anlarında ölçülür ve Spark `append` modundaki `watermark (2 seconds) + trigger (3 seconds)` pencere kapanış tabanını içerir.
-- **İki katmanlı kontrol mimarisi:** Merkezi `decision-engine` katmanı `[PLAN]` (`LOW/MEDIUM/HIGH`) seçimini Kafka/Spark üzerinden yapar. Yerel `sumo-bridge` aktüatör katmanı ise aktif planın toplam yeşil bütçesi içinde periyodik `[SPLIT]` dengelemesi uygular.
-- **Örtüşen pencere uyarısı:** Spark `10 seconds` pencere / `5 seconds` kaydırma kullandığı için bir kayıt birden fazla pencerede yer alabilir. Geçiş ve duruş toplamları SUMO’dan alınır.
+- Uçtan uca gecikme, pencerenin son ölçümünden planın TraCI ile uygulanmasına kadar geçen gerçek süredir. Yerel süre güncellemeleri bu ölçüme girmez.
+- Arşivde 10 gerçek saniyelik pencereler 5 saniye kayar. Geçiş ve duruş toplamları SUMO’dan alınır.

@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kavşak analizi · Midtown Manhattan</title>
+<style>
+:root{--ink:#173239;--muted:#506b71;--line:#d4e1e0;--bg:#f1f5f4;--paper:#fff;--a:#007968;--b:#ad5527;--soft:#e1f3ed;--grid:#dde8e6}
+*{box-sizing:border-box}
+body{background:var(--bg);margin:0;color:var(--ink);font:15px/1.45 "Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}
+.wrap{max-width:1310px;margin:auto;padding:0 38px}
+header{background:#12323a;color:white}
+.brand{display:flex;align-items:center;gap:13px;padding:18px 0}
+.brand b{font-size:16px;letter-spacing:.2px}
+.brand em{margin-left:auto;color:#b3d9d4;font-style:normal;font-size:13px}
+h1,h2,h3,p,figure{margin:0}h1{font-weight:660;font-size:clamp(26px,3vw,38px);line-height:1.2;letter-spacing:-1px}
+h2{font-size:19px;font-weight:650;letter-spacing:-.3px}h3{font-size:14px}
+button,select,input{font:inherit;color:inherit;cursor:pointer;accent-color:var(--a)}
+button,select{border:1px solid #bdcfcc;border-radius:7px;padding:8px 12px;background:white;font-size:14px;font-weight:600;min-height:39px}
+button:hover,select:hover{border-color:var(--a)}button:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid #5294ca;outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+.hero{display:flex;align-items:end;justify-content:space-between;gap:18px;padding:29px 0 21px;flex-wrap:wrap}
+.hero p{color:var(--muted);margin-top:6px}
+.controls{display:flex;align-items:end;gap:13px;flex-wrap:wrap}
+label,.cap{display:block;font-size:12px;color:var(--muted);font-weight:600;letter-spacing:.28px;margin-bottom:5px}
+.group{display:flex;gap:4px}.group button{padding:7px 13px}
+.grid{display:grid;grid-template-columns:1.98fr 1fr;gap:16px;margin-bottom:16px}
+.card{border-radius:13px;border:1px solid var(--line);background:var(--paper);overflow:hidden;min-width:0}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);margin-bottom:16px}
+.kpi{padding:19px 21px;min-width:0}.kpi+.kpi{border-left:1px solid var(--line)}
+.kpi div{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin:3px 0 4px}
+.kpi b{font-size:29px;line-height:1.23;color:var(--a);letter-spacing:-.8px}.unit{font-size:15px;font-weight:500}
+small,.sub{font-size:13px;color:var(--muted)}
+.change{font-weight:630;font-size:12.5px;border-radius:5px;padding:3px 6px;white-space:nowrap}
+.good{background:#e4f5ed;color:#076744}.bad{background:#ffefe6;color:#983f18}.flat{background:var(--bg);color:var(--muted)}
+.head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:19px 21px 8px}
+.legend{display:flex;gap:17px;align-items:center;font-size:13px;color:var(--muted);padding:4px 21px 6px;flex-wrap:wrap}
+.legend span{display:flex;align-items:center;gap:6px}
+.key{width:19px;height:0;border-top:3px solid var(--a)}.key.fixed{border-top:3px dashed var(--b)}
+.zone{height:11px;width:17px;background:#e6eeef}
+#chart{display:block;width:100%;height:259px;touch-action:pan-y;cursor:crosshair}
+.scrub{margin:5px 21px 17px;display:flex;align-items:center;gap:12px}
+.scrub span{color:var(--muted);font-size:13px;white-space:nowrap}
+.scrub input{margin:0;flex:1;min-width:80px}
+#play{padding:4px 8px;min-height:33px;min-width:78px;font-size:13px}
+#map{display:block;width:100%;height:235px;background:#eef4f3;margin:7px 0 0}
+#map g[data-id]{cursor:pointer}
+#map .halo{opacity:0}#map g:focus .halo,#map g:hover .halo{opacity:1}
+#spot{padding:12px 20px;display:flex;justify-content:space-between;align-items:center;gap:6px}
+#spot b{display:block;font-size:18px}
+.fixedText{color:var(--b)}.adText{color:var(--a)}
+.scroll{overflow-x:auto;padding:7px 20px 13px}
+table{border-collapse:collapse;width:100%;font-size:13.7px;text-align:right}
+th,td{padding:9px 8px;white-space:nowrap;border-bottom:1px solid #e3ecea}
+th{text-align:right;color:var(--muted);font-size:12px;font-weight:600}
+td:first-child,th:first-child{text-align:left;padding-left:0}
+td:last-child,th:last-child{padding-right:0}
+tr:last-child td{border-bottom:0}
+tbody tr:hover{background:#f4f8f7}
+#detail tbody td:nth-child(3){color:var(--a);font-weight:600}
+#byseed tbody td:nth-child(2){color:var(--b)}
+#byseed tbody td:nth-child(3){color:var(--a)}
+#byseed tr.picked td{background:var(--soft)}
+.note{padding:0 21px 18px;color:var(--muted);font-size:13px}
+.meta{padding:15px 20px;background:#edf7f4;line-height:1.65;margin:0 19px 18px;border-radius:8px;font-size:13px}
+.events{margin-bottom:17px}.events .scroll{max-height:355px}.events th{position:sticky;top:-7px;background:#fff}
+.events td:last-child,.events th:last-child{text-align:left;white-space:normal;min-width:235px;padding-left:23px}
+footer{padding:4px 0 30px;color:var(--muted);font-size:13px}
+footer p{margin:6px 0}footer a{color:var(--a)}
+summary{font-size:14px;font-weight:620;cursor:pointer}
+details{padding:16px 20px;margin-bottom:15px;background:#e6eeed;border-radius:10px}
+@media(max-width:970px){
+ .wrap{padding:0 19px}.grid{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,1fr)}
+ .kpi:nth-child(3){border-left:none}.kpi:nth-child(n+3){border-top:1px solid var(--line)}
+ .brand em{font-size:12px}#map{height:260px}.hero{align-items:start;flex-direction:column}
+}
+@media(max-width:530px){
+ .brand em{display:none}.hero{padding:21px 0 15px}.wrap{padding:0 11px}.hero p{font-size:13px}
+ .controls{gap:9px}.controls button,.controls select{font-size:13px;padding:6px 9px}
+ .kpi{padding:13px}.kpi b{font-size:23px}.kpi div{gap:5px}.kpi small{font-size:12px}
+ .head{padding:15px 13px 6px}.legend{padding:5px 13px;gap:10px;font-size:12px}.scrub{margin:4px 12px 14px;gap:7px}
+ .scroll{padding-left:12px;padding-right:12px}th,td{font-size:12px;padding:9px 6px}
+ .note{padding:0 13px 13px}.meta{margin:0 12px 14px;padding:12px}
+ #chart{height:227px}#spot{padding:12px 13px}.brand b{font-size:15px}
+}
+@media print{.wrap{padding:0}.card{break-inside:avoid}header{background:none;color:var(--ink)}#play,.scrub input{display:none}.events .scroll{max-height:none}body{background:white}.kpi b{font-size:20px}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><div class="brand">
+<svg viewBox="0 0 40 38" width="35" height="34" aria-hidden="true"><path d="M3 34L17 20 31 6M4 7l13 13 14 13" stroke="#69d0ae" stroke-width="3" fill="none"/><g fill="#12323a" stroke="#ddeee8" stroke-width="3"><circle cx="5" cy="32" r="4"/><circle cx="17" cy="20" r="4"/><circle cx="31" cy="6" r="4"/></g></svg>
+<b>Midtown Manhattan</b><em id="archive">Deney arşivi</em></div></div></header>
+<main class="wrap">
+  <section class="hero">
+    <div><h1>Kavşak analizi</h1><p id="scenarioInfo"></p></div>
+    <div class="controls">
+      <div><span class="cap" id="scenarioLabel">Trafik senaryosu</span><div id="scenarios" class="group" role="group" aria-labelledby="scenarioLabel"></div></div>
+      <div><label for="seed">Rastgele tohum</label><select id="seed"></select></div>
+    </div>
+  </section>
+  <section class="card kpis" id="kpis" aria-label="Koşu ortalamaları" aria-live="polite"></section>
+  <section class="grid">
+    <div class="card">
+      <div class="head"><div><h2 id="chartTitle">Kavşakların ortalaması</h2><span class="sub" id="metricUnit"></span></div>
+      <select id="metric" aria-label="Grafik göstergesi"></select></div>
+      <div class="legend"><span><i class="key fixed"></i>Sabit</span><span><i class="key"></i>Adaptif</span><span id="band"><i class="zone"></i>Talep artışı</span></div>
+      <svg id="chart" role="img" aria-label="Simülasyon süresine göre sabit ve adaptif sonuçlar"></svg>
+      <div class="scrub"><button id="play" type="button">▶ Oynat</button><input type="range" min="1" max="60" value="30" id="minute" aria-label="Simülasyon dakikası"><span id="timeLabel"></span></div>
+    </div>
+    <div class="card">
+      <div class="head"><h2>Kavşak seçimi</h2><button id="all" type="button">Tümü</button></div>
+      <svg id="map" viewBox="0 0 360 276" role="group" aria-label="Kavşaklara tıklayarak grafiği filtreleyin"></svg>
+      <div id="spot" aria-live="polite"></div>
+    </div>
+  </section>
+  <section class="grid">
+    <div class="card">
+      <div class="head"><div><h2>Koşu sonuçları</h2><div id="scope" class="sub"></div></div></div>
+      <div class="scroll"><table id="detail"><thead><tr><th>Gösterge</th><th>Sabit</th><th>Adaptif</th><th>Değişim</th></tr></thead><tbody></tbody></table></div>
+      <p class="note">Değişim, adaptif değer ile sabit değer arasındaki farkın sabit değere oranıdır. Yeşil olumlu, turuncu olumsuz yöndeki değişimi gösterir.</p>
+    </div>
+    <div class="card">
+      <div class="head"><div><h2>Tohum başına seyahat</h2><span class="sub">Tamamlanan yolculukların ortalaması, saniye</span></div></div>
+      <div class="scroll"><table id="byseed"><thead><tr><th>Tohum</th><th>Sabit</th><th>Adaptif</th><th>Fark</th></tr></thead><tbody></tbody></table></div>
+      <div class="meta" id="summary"></div>
+      <p class="note" id="planNote"></p>
+    </div>
+  </section>
+  <section class="card events">
+    <div class="head"><div><h2>Uygulanan planlar</h2><span id="eventInfo" class="sub"></span></div></div>
+    <div class="scroll"><table><thead><tr><th>Tohum</th><th>Sim. sn</th><th>Kavşak</th><th>Önceki</th><th>Yeni</th><th>Gecikme</th><th>Gerekçe</th></tr></thead><tbody id="eventBody"></tbody></table></div>
+  </section>
+</main>
+<footer class="wrap">
+<details><summary>Ölçümler nasıl okunur?</summary>
+<p>Üstteki dört gösterge ve koşu tablosu tüm ağa aittir. Haritadan seçtiğiniz kavşak çizgi grafiğini, anlık değerleri ve plan geçmişini filtreler. Zaman sürgüsü kayıtlı simülasyondaki bir pencereyi seçer. Aynı tohumdaki iki mod aynı rota dosyasını kullanır.</p>
+<p>Bekleme, giriş kenarlarındaki araçların o andaki bekleme süresidir. Kuyruk o anda duran araç sayısıdır. Geçiş bir kavşak girişinden ayrılmayı sayar. Duruş bir aracın 0,1 m/s altına düştüğü yeni bir olaydır. Bir araç birden çok kavşaktan geçebilir ve birçok kez durabilir.</p>
+<p>Yolculuk süresi varış noktasına ulaşan araçlar üzerinden hesaplanır. Kalanlar dâhil satırında ağdaki araçların o ana kadar geçirdiği süre de yer alır. SUMO taşıması, uzun süre ilerleyemeyen aracın simülatör tarafından başka bir konuma aktarılmasıdır.</p>
+<p>Karar gecikmesi gerçek zamanla ölçülür. Grafik ve plan tablosundaki simülasyon zamanı ayrı bir saattir. Yerel yeşil süre dengelemesi plan geçişi sayılmaz.</p></details>
+<p>Veriler doğrulanmış SUMO koşularından alınmıştır. Yol ağı © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap katkıda bulunanları</a>, ODbL. Araç talebi sentetiktir.</p>
+</footer>
+<noscript>Deney sonuçlarını görüntülemek için tarayıcıda JavaScript’i etkinleştirin.</noscript>
+<script type="application/json" id="data">__EXPERIMENT__</script>
+<script>
+
+'use strict';
+const el = id => document.getElementById(id);
+const {cfg,totals,junctions,items,network,summaries} = JSON.parse(el('data').textContent);
+const esc = x => String(x).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const avg = a => a.reduce((x,y)=>x+y,0)/a.length;
+const num = (x,n=2) => x.toLocaleString('tr-TR',{maximumFractionDigits:n,minimumFractionDigits:n});
+const signed = (x,n=1) => (x>0?'+':x<0?'−':'')+num(Math.abs(x),n);
+const labels = [
+  ['Kuyruk','araç'],['Bekleme','sn'],['Hız','m/s'],['Geçiş','araç'],['Duruş','olay'],['Doluluk','%']
+];
+const descriptions = {
+  S1:['Normal trafik · Saatte 750 araç talebi'],
+  S2:['Zirve saati · 10–40. dakikalar arasında 2,3 kat talep',10,40,'Talep artışı'],
+  S3:['Kapasite kaybı · K2’de şerit kısıtlaması ve 1,6 kat talep',15,45,'Kısıtlama ve talep artışı']
+};
+const modes = ['fixed','adaptive'];
+let scenario = cfg.scenarios.includes('S2')?'S2':cfg.scenarios[0];
+let selected = '', timer = null, series, length, axis;
+const span = items[0].span/60;
+const seed = el('seed'), metric = el('metric'), slider = el('minute'), chart = el('chart');
+const keys = () => selected?[selected]:junctions;
+const pairs = () => cfg.seeds.filter(k => !seed.value || k===Number(seed.value));
+const run = (s,m) => items.find(r => r.sc===scenario && r.seed===s && r.mode===m);
+const runs = m => pairs().map(s=>run(s,m));
+const meanMetric = (r,index) => avg(junctions.map(k=>avg(r.windows[k].map(row=>row[index]))));
+const fields = [
+  ['Seyahat','sn',r=>r.travel,-1,2], ['Bekleme','sn',r=>meanMetric(r,1),-1,2],
+  ['Varış','araç',r=>r.arrived,1,1], ['Duruş','olay',r=>r.stops,-1,1],
+  ['Kuyruk','araç',r=>meanMetric(r,0),-1,2], ['Hız','m/s',r=>meanMetric(r,2),1,2],
+  ['Geçiş','araç',r=>r.passes,1,1], ['Kalanlar dâhil','sn',r=>r.elapsed,-1,2],
+  ['Ağda kalan','araç',r=>r.remaining,-1,1], ['SUMO taşıması','olay',r=>r.teleports,-1,1]
+];
+function badge(f,a,direction){
+  const diff = a-f;
+  const type = Math.abs(diff)<1e-6?'flat':diff*direction>0?'good':'bad';
+  const txt = f===0?(a===0?'Aynı':'—'):(diff<0?'−':diff>0?'+':'')+'%'+num(100*Math.abs(diff/f),1);
+  return '<span class="change '+type+'">'+txt+'</span>';
+}
+function outcomes(){
+  let cards='', details='';
+  fields.forEach(([name,unit,field,direction,n],i)=>{
+    const [f,a]=modes.map(m=>seed.value?avg(runs(m).map(field)):summaries[scenario+'/'+m][i]);
+    if(n===1 && Number.isInteger(f) && Number.isInteger(a)) n=0;
+    const diff = badge(f,a,direction);
+    if(i<4) cards+='<div class="kpi"><h3>'+name+'</h3><div><b>'+num(a,n)+
+      ' <span class="unit">'+unit+'</span></b>'+diff+'</div><small>Sabit '+num(f,n)+' '+unit+'</small></div>';
+    details+='<tr><td>'+name+' <small>('+unit+')</small></td><td>'+num(f,n)+'</td><td>'+
+      num(a,n)+'</td><td>'+diff+'</td></tr>';
+  });
+  el('kpis').innerHTML=cards;
+  el('detail').tBodies[0].innerHTML=details;
+  el('scope').textContent='Tüm ağ · '+(seed.value?'Tohum '+seed.value:pairs().length+' tohumun ortalaması')+
+    ' · Sabit yeşil '+cfg.fixed_green_sec+' sn';
+  let better=0;
+  el('byseed').tBodies[0].innerHTML=cfg.seeds.map(s=>{
+    const [f,a]=modes.map(m=>run(s,m).travel);
+    if(a<f) better++;
+    return '<tr class="'+(seed.value===String(s)?'picked':'')+'"><td>'+s+'</td><td>'+num(f)+'</td><td>'+
+      num(a)+'</td><td><span class="change '+(f===a?'flat':a<f?'good':'bad')+'">'+signed(a-f,2)+'</span></td></tr>';
+  }).join('');
+  el('summary').textContent=scenario+' · Adaptif yönetimle seyahat süresinin kısaldığı koşu çiftleri '+better+
+    ' / '+cfg.seeds.length+'. Her iki modda rota dosyaları eşleşti.';
+  const adaptive = runs('adaptive');
+  const sum = fn => adaptive.reduce((s,r)=>s+fn(r),0);
+  el('planNote').textContent='Seçilen koşularda ilk geçişler dâhil '+sum(r=>r.switches.length)+
+    ' plan uygulaması ve '+sum(r=>r.splits)+' yerel yeşil süre ayarı yapıldı. İlk pencere iki modda da aynı sabit planla başladı.';
+}
+function events(){
+  const data=runs('adaptive').flatMap(r=>r.switches.filter(x=>keys().includes(x[1])).map(e=>[r.seed,...e]))
+    .sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[2].localeCompare(b[2]));
+  el('eventInfo').textContent=(selected||'Tüm kavşaklar')+' · '+data.length+' geçiş'+
+    (data.length?' · Ortalama '+num(avg(data.map(r=>r[5])),0)+' ms':'');
+  el('eventBody').innerHTML=data.map(r=>'<tr>'+r.map((v,i)=>'<td>'+(i===5?num(v,0)+' ms':esc(v))+'</td>').join('')+'</tr>').join('') ||
+    '<tr><td colspan="7">Bu seçimde plan değişikliği yok.</td></tr>';
+}
+function mapView(){
+  const path = (d,c,w) => '<path d="'+esc(d)+'" fill="none" stroke="'+c+'" stroke-width="'+w+'" stroke-linecap="round"/>';
+  el('map').innerHTML=path(network.roads,'#cadbd8',3)+junctions.map(k=>
+    path(network.focus[k],!selected||k===selected?'#459d8c':'#aabeb9',5)).join('')+
+    junctions.map(k=>{
+      const [x,y]=network.centers[k];
+      const on=k===selected;
+      return '<g role="button" tabindex="0" data-id="'+esc(k)+'" aria-label="'+esc(k)+' kavşağı" aria-pressed="'+on+
+        '" transform="translate('+x+','+y+')"><circle class="halo" r="28" fill="#78bcaa"/>'+
+        '<circle r="21" fill="'+(on?'#007968':'#173239')+'" stroke="#fff" stroke-width="3"/>'+
+        '<text y="5" fill="white" text-anchor="middle" font-size="15" font-weight="650">'+esc(k)+'</text></g>';
+    }).join('')+'<path d="M333 36l5 -17 5 17 -5 -4z" fill="#506b71"/><text x="333" y="52" fill="#506b71" font-size="14">K</text>';
+  el('all').setAttribute('aria-pressed',!selected);
+  el('map').querySelectorAll('g').forEach(g=>{
+    g.onclick=()=>choose(g.dataset.id);
+    g.onkeydown=e=>{
+      if(e.key==='Enter'||e.key===' '){
+        e.preventDefault();
+        const k=g.dataset.id; choose(k);
+        el('map').querySelector('[data-id="'+k+'"]').focus();
+      }
+    };
+  });
+}
+function calculate(){
+  const i=Number(metric.value);
+  length=runs('fixed')[0].windows[junctions[0]].length;
+  slider.max=length;
+  series=modes.map(m=>{
+    const values=runs(m).flatMap(r=>keys().map(k=>r.windows[k]));
+    return Array.from({length},(_,t)=>avg(values.map(a=>a[t][i])));
+  });
+  el('chartTitle').textContent=selected?selected+' kavşağı':'Kavşakların ortalaması';
+  el('metricUnit').textContent=labels[i][1]+' · '+items[0].span+' sn pencereler · Simülasyon dakikası';
+  draw();
+}
+function draw(){
+  const w=Math.max(265,chart.clientWidth), h=chart.clientHeight, left=47,right=w-22,bottom=h-28,top=17;
+  const peak=Math.max(0.1,...series.flat());
+  const mag=10**Math.floor(Math.log10(peak/4));
+  const step=[1,1.5,2,2.5,3,4,5,6,8,10].find(v=>4*v*mag>=peak-1e-9)*mag;
+  const x=t=>left+(right-left)*t/length, y=v=>bottom-(bottom-top)*v/(4*step);
+  axis={x,y,left,right,top,bottom};
+  const line=(x1,y1,x2,y2,c)=>'<path d="M'+x1+' '+y1+' L'+x2+' '+y2+'" stroke="'+c+'"/>';
+  const label=(x,y,txt,anchor)=>'<text x="'+x+'" y="'+y+'" text-anchor="'+anchor+'" fill="#506b71" font-size="12">'+txt+'</text>';
+  const [,from,to,band]=descriptions[scenario];
+  el('band').style.display=band?'flex':'none';
+  el('band').innerHTML='<i class="zone"></i>'+(band||'');
+  let html=band?'<rect x="'+x(from/span)+'" width="'+(x(to/span)-x(from/span))+'" y="'+top+'" height="'+(bottom-top)+'" fill="#eaf1f1"/>':'';
+  for(let i=0;i<=4;i++){
+    const v=step*i;
+    html+=line(left,y(v),right,y(v),'#d4e1e0')+label(left-8,y(v)+4,v.toLocaleString('tr-TR',{maximumFractionDigits:3}),'end');
+  }
+  const ticks=w<390?4:6;
+  for(let t=0;t<=ticks;t++)
+    html+=label(x(length*t/ticks),bottom+20,num(length*span*t/ticks,0),'middle');
+  series.forEach((values,i)=>{
+    html+='<polyline fill="none" stroke-linejoin="round" stroke-width="2.6" stroke="'+(i?'#007968':'#ad5527')+
+      '" '+(i?'':'stroke-dasharray="6 4"')+' points="'+values.map((v,t)=>x(t+1)+','+y(v)).join(' ')+'"/>';
+  });
+  chart.setAttribute('viewBox','0 0 '+w+' '+h);
+  chart.innerHTML=html+'<g id="cursor"></g>';
+  mark();
+}
+function mark(){
+  const t=Number(slider.value),{x,y,top,bottom}=axis;
+  const [f,a]=series.map(s=>s[t-1]), unit=labels[Number(metric.value)][1];
+  el('timeLabel').textContent=num(t*span,0)+' / '+num(length*span,0)+' dk';
+  el('cursor').innerHTML='<path d="M'+x(t)+' '+top+'V'+bottom+'" stroke="#61777b" stroke-dasharray="3 3"/>'+
+    [f,a].map((v,i)=>'<circle cx="'+x(t)+'" cy="'+y(v)+'" fill="'+(i?'#007968':'#ad5527')+'" r="5.5" stroke="#fff" stroke-width="2"/>').join('');
+  el('spot').innerHTML='<div><small>'+num((t-1)*span,0)+'–'+num(t*span,0)+' dk</small><b>'+(selected||'Tümü')+'</b></div>'+
+    '<div><small>Sabit</small><b class="fixedText">'+num(f)+' '+unit+'</b></div>'+
+    '<div><small>Adaptif</small><b class="adText">'+num(a)+' '+unit+'</b></div>';
+}
+function stop(){
+  clearInterval(timer); timer=null; el('play').textContent='▶ Oynat';
+}
+function choose(k){
+  selected=selected===k?'':k;
+  mapView(); events(); calculate();
+}
+function refresh(){
+  stop();
+  el('scenarioInfo').textContent=descriptions[scenario][0];
+  for(const b of el('scenarios').children) b.setAttribute('aria-pressed',b.textContent===scenario);
+  outcomes(); events(); calculate();
+}
+cfg.scenarios.forEach(sc=>{
+  const button=document.createElement('button');
+  button.textContent=sc; button.onclick=()=>{scenario=sc; refresh()};
+  el('scenarios').append(button);
+});
+seed.add(new Option('Tümü',''));
+cfg.seeds.forEach(s=>seed.add(new Option(s,s)));
+labels.forEach(([text],i)=>metric.add(new Option(text,i)));
+el('archive').textContent='Deney arşivi · '+totals.runs+' koşu · '+num(totals.records,0)+' kayıt';
+seed.onchange=refresh; metric.onchange=calculate;
+el('all').onclick=()=>choose('');
+slider.oninput=()=>{stop();mark()};
+chart.onclick=e=>{
+  stop();
+  slider.value=Math.round((e.clientX-chart.getBoundingClientRect().left-axis.left)/(axis.right-axis.left)*length);
+  mark();
+};
+el('play').onclick=()=>{
+  if(timer) return stop();
+  if(+slider.value>=length) slider.value=0;
+  el('play').textContent='Ⅱ Duraklat';
+  timer=setInterval(()=>{
+    slider.value=+slider.value+1; mark();
+    if(+slider.value>=length) stop();
+  },450);
+};
+mapView(); refresh();
+window.addEventListener('resize',draw);
+</script>
+</body>
+</html>

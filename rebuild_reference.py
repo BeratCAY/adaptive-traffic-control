@@ -59,7 +59,7 @@ def rebuild(output_dir=ARCHIVE):
     for sc in scenarios:
         switches[sc]["high_switches"] = sum(r["new_plan"] == "PLAN_HIGH" and r["scenario"] == sc
                                           for r in decisions)
-    generate_reports(runs, by_seed, lat, switches, scenarios, modes, seeds, output_dir, cfg["spark"])
+    generate_reports(runs, by_seed, lat, switches, scenarios, modes, seeds, output_dir, {})
 
 
 if __name__ == "__main__":
