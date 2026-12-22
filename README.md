@@ -47,6 +47,45 @@ Başka bir çalıştırmada `CONTROL_MODE=adaptive` seçin. Yalnız plan etkisin
 | S2 | 800 | 600–2.400 s arasında 2,3 kat talep |
 | S3 | 850 | 900–2.700 s arasında 1,6 kat talep, yan rota ağırlığı ve K2 girişinde bir şerit kapatma |
 
+## Sunum provası
+
+Aşağıdaki komutları proje kökünde, varsayılan ayarlarla yeni bir terminalde çalıştırın. İlk komut Python 3.11 için gerekli PyYAML paketini kurar. Docker Desktop açık olmalıdır. Birden fazla deney aynı anda çalıştırılmamalıdır.
+
+```sh
+python -m pip install -r requirements.txt
+docker compose up -d --build
+docker compose logs -f sumo-bridge
+```
+
+1. [Canlı paneli](http://localhost:3000/d/adaptive-traffic-live) açın. SUMO her saniye üç ölçüm yayınlar. İlk 60 simülasyon saniyesi dolduğunda K1, K2 ve K3 aynı sabit planla görünür. Panel ilk kez veri almadan önce Spark’ın başlamasını bekleyin.
+2. Karar servisinin orta plana geçişini ve sonraki plan değişikliklerini gösterin. Plan tablosundaki zaman damgası komutun uygulandığı anı, üstteki durum tablosu son kapanan pencereyi gösterir. Yeni plan bir sonraki pencerede görünür.
+3. SUMO günlüğünde `[SUMMARY_JSON]` göründükten ve servis başarıyla çıktıktan sonra `python check_demo.py --compare` çalıştırın. Komut yalnızca son koşuyu okur. Veritabanı geçmişini değiştirmez. Satır sayısını, kavşakları, karar ve uygulama kayıtlarını, duruş ve geçiş toplamlarını, Grafana sağlık yanıtını ve arşivdeki trafik sonuçlarını denetler.
+4. Ekrana yazılan bağlantıyı açın. Sabit zaman aralığı sayesinde gösterim daha sonra da izlenebilir. Süreçlerin gerçek çalışma hızı ve gecikmeleri donanıma göre değişebilir. Özel tohum veya farklı yeşil süresi seçtiyseniz `--compare` seçeneğini kaldırın.
+5. Sabit ve adaptif modu yan yana göstermek için `report/Deney-Analizi.html` dosyasını açın. S2, tohum 42 ve K1’i seçin. 10–40. dakikalar arasındaki kuyruk ve bekleme eğrilerini karşılaştırın. Ardından tüm tohumları seçip varış ve duruş değişimlerini birlikte yorumlayın.
+
+### S2’yi canlı göstermek için
+
+Ana hizmetler çalışıyorken yeni bir PowerShell oturumunda aşağıdaki komutları uygulayın. `STEP_DELAY_SEC` değeri gösterim için eklenen beklemeyi kaldırır. Simülasyon yine 3.600 saniyedir.
+
+```powershell
+$env:SCENARIO = "S2"
+$env:CONTROL_MODE = "adaptive"
+$env:RANDOM_SEED = "42"
+$env:STEP_DELAY_SEC = "0"
+docker compose up -d --build --force-recreate decision-engine sumo-bridge
+docker compose wait sumo-bridge
+python check_demo.py --compare
+```
+
+S2, adaptif mod ve 42 tohumu için beklenen sonuç 10.800 kayıt, 180 pencere, 8 merkezi uygulama, 1.294 varış ve 166,22 saniye ortalama seyahattir. Bu değerler tek bir koşuya aittir. Üç tohumun ortalaması 191,08 saniyedir.
+
+### Sunumda açıklanması gereken noktalar
+
+- **Neden daha fazla duruş var?** Daha fazla araç yolculuğunu tamamladı. Duruş sayacı aynı aracın farklı duruşlarını da sayar. S2’de toplam duruş artarken ortalama bekleme düştü. Toplam duruş sayısı tek başına duruşların ne kadar sürdüğünü göstermez.
+- **Daha kısa sabit yeşil de işe yarıyor mu?** Evet. Ek 11 saniye deneyi, sabit plan seçiminin etkisini gösteriyor. Merkezi kararların katkısını ayrıca incelemek için `ADAPTIVE_SPLIT=false` ile yerel süre dengelemesini kapatabilirsiniz.
+- **Gecikme nasıl ölçülüyor?** Pencerenin son ölçümü ile TraCI güncellemesi arasındaki gerçek süre kullanılır. İlk ölçümden pencerenin kapanışına kadar geçen süre ve devam eden fazın bitişi bu sayıya girmez.
+- **Kayıp olmadığını nasıl anlıyoruz?** Her koşuda üç kavşak için 3.600’er kayıt beklenir. Kafka onaylarını, Spark’ın her tam pencerede işlediği adımları ve ClickHouse kayıtlarını karşılaştırırız. Bu kontrol denenen koşular için geçerlidir.
+
 ## Deneyleri ve raporu üretme
 
 Python 3.11 ile proje kökünde çalışın. İlk iki komut yalnızca Python standart kütüphanesini kullanır. Son komut Docker üzerinde 18 koşu başlatır. Başlamadan önce açık SUMO gösteriminin bitmesini bekleyin.
