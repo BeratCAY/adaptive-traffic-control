@@ -24,8 +24,8 @@
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 16,
-        "h": 7
+        "w": 19,
+        "h": 9
       },
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -42,21 +42,129 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "none",
+          "custom": {
+            "align": "auto",
+            "minWidth": 48
+          }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Kavşak"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Senaryo"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 84
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Mod"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 92
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tohum"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 72
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Sim_sn"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Plan"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 133
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Kuyruk"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 75
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Bekleme_sn"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 106
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
       }
     },
     {
       "id": 2,
       "type": "stat",
-      "title": "Uygulanan kararlar · ortalama gecikme",
-      "description": "Plan uygulaması yoksa gecikme ölçülmez.",
+      "title": "Ortalama karar gecikmesi",
+      "description": "Son pencere ölçümünden planın TraCI ile uygulanmasına kadar geçen gerçek sürenin ortalaması. Sabit planda uygulama olmadığı için gecikme hesaplanmaz.",
       "gridPos": {
-        "x": 16,
+        "x": 19,
         "y": 0,
-        "w": 8,
-        "h": 7
+        "w": 5,
+        "h": 9
       },
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -73,7 +181,13 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "ms"
+          "unit": "ms",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "light-blue"
+          },
+          "decimals": 2,
+          "noValue": "Uygulama yok"
         },
         "overrides": []
       },
@@ -84,7 +198,9 @@
           ],
           "values": false
         },
-        "textMode": "value_and_name"
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none"
       }
     },
     {
@@ -94,7 +210,7 @@
       "description": "Son koşudaki her kavşağın kayan pencere ortalamaları.",
       "gridPos": {
         "x": 0,
-        "y": 7,
+        "y": 9,
         "w": 12,
         "h": 8
       },
@@ -143,7 +259,7 @@
       "description": "Son koşudaki her kavşağın kayan pencere ortalamaları.",
       "gridPos": {
         "x": 12,
-        "y": 7,
+        "y": 9,
         "w": 12,
         "h": 8
       },
@@ -189,12 +305,12 @@
       "id": 5,
       "type": "table",
       "title": "Plan değişiklikleri · SUMO uygulama zamanı",
-      "description": "TraCI ile uygulanan planlar. Yerel yeşil süre dengelemesi bu tabloya dahil edilmez.",
+      "description": "En son uygulama üsttedir. E2E_ms, son ölçümden TraCI güncellemesine kadar geçen milisaniyedir. ACK_sn saniyede onaylanan kayıt sayısıdır.",
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 17,
         "w": 24,
-        "h": 8
+        "h": 15
       },
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -211,9 +327,111 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "none",
+          "custom": {
+            "align": "auto",
+            "minWidth": 48
+          }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Zaman"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 199
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Sim_sn"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 76
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Kavşak"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 78
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Önceki"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 131
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Yeni"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 131
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "E2E_ms"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 91
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ACK_sn"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": [
+          {
+            "displayName": "Zaman",
+            "desc": true
+          }
+        ]
       }
     },
     {
@@ -223,9 +441,9 @@
       "description": "İlk penceresi sabit planla başlayan koşular. Satırlar devam eden bir koşu için kısmi değerler içerir. Başlangıç ve son ölçüm saatlerini kullanarak üstteki grafikleri aynı zaman aralığına alabilirsiniz.",
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 32,
         "w": 24,
-        "h": 12
+        "h": 18
       },
       "datasource": {
         "type": "grafana-clickhouse-datasource",
