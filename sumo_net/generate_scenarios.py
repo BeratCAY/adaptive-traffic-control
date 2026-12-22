@@ -4,6 +4,7 @@ import os
 import random
 import yaml
 import sumolib
+from pathlib import Path
 
 
 def load_config(config_path="config/config.yaml"):
@@ -27,8 +28,10 @@ def build_valid_routes(net, entry_edges, exit_edges):
     return valid_pairs
 
 
-def generate_scenario_files(scenario_name, seed, out_dir="sumo_net/generated"):
-    cfg = load_config()
+def generate_scenario_files(scenario_name, seed, out_dir=None):
+    cfg = load_config(os.getenv("CONFIG_PATH", "config/config.yaml"))
+    sim = cfg["simulation"]
+    out_dir = out_dir or sim["generated_dir"]
     sc_cfg = cfg["scenarios"][scenario_name]
     duration = cfg["simulation"]["duration_sec"]
     net_file = cfg["map"]["net_file"]
@@ -40,7 +43,7 @@ def generate_scenario_files(scenario_name, seed, out_dir="sumo_net/generated"):
     net = sumolib.net.readNet(net_file)
     valid_routes = build_valid_routes(net, metadata["entry_edges"], metadata["exit_edges"])
 
-    # En uzun rotalari ana arter koridoru olarak isaretle (K1-K2-K3 hattindan gecenler)
+    # Arter ve yan yol ayrımı için rotadaki kenar sayısını kullan.
     valid_routes.sort(key=len, reverse=True)
     arterial_routes = valid_routes[: max(1, len(valid_routes) // 2)]
     side_routes = valid_routes[max(1, len(valid_routes) // 2):] or arterial_routes
@@ -58,9 +61,9 @@ def generate_scenario_files(scenario_name, seed, out_dir="sumo_net/generated"):
         prob_per_sec = rate_per_hour / 3600.0
         if rng.random() < prob_per_sec:
             # S2'de ana arter agirlikli, S3'te yan yol katilimi yuksek
-            if scenario_name == "S3" and in_surge and rng.random() < 0.55:
+            if in_surge and sc_cfg.get("side_route_bias", 0) and rng.random() < sc_cfg["side_route_bias"]:
                 route_edges = rng.choice(side_routes)
-            elif rng.random() < 0.70:
+            elif rng.random() < sim["arterial_route_probability"]:
                 route_edges = rng.choice(arterial_routes)
             else:
                 route_edges = rng.choice(side_routes)
@@ -84,13 +87,14 @@ def generate_scenario_files(scenario_name, seed, out_dir="sumo_net/generated"):
     # S3 Bozulma Senaryosu: K2 kavsaginin en cok seritli giris yolunda 1 seridi kapat
     add_files_line = ""
     if sc_cfg.get("disruption_enabled", False):
-        k2_edges = metadata["intersections"]["K2"]["incoming_edges"]
-        target_edge = max(k2_edges, key=lambda eid: net.getEdge(eid).getLaneNumber())
+        target = sc_cfg["disruption_intersection"]
+        incoming = metadata["intersections"][target]["incoming_edges"]
+        target_edge = max(incoming, key=lambda eid: net.getEdge(eid).getLaneNumber())
         add_path = os.path.join(out_dir, f"{scenario_name}_seed{seed}.add.xml")
         with open(add_path, "w", encoding="utf-8") as f:
             f.write('<?xml version="1.0" encoding="UTF-8"?>\n')
             f.write('<additional>\n')
-            f.write(f'  <rerouter id="disruption_K2" edges="{target_edge}">\n')
+            f.write(f'  <rerouter id="disruption_{target}" edges="{target_edge}">\n')
             f.write(f'    <interval begin="{sc_cfg["disruption_start_sec"]}" end="{sc_cfg["disruption_end_sec"]}">\n')
             f.write(f'      <closingLaneReroute id="{target_edge}_0"/>\n')
             f.write('    </interval>\n')
@@ -100,7 +104,7 @@ def generate_scenario_files(scenario_name, seed, out_dir="sumo_net/generated"):
 
     # SUMO Konfigurasyon Dosyasi (.sumocfg)
     cfg_path = os.path.join(out_dir, f"{scenario_name}_seed{seed}.sumocfg")
-    rel_net = os.path.relpath(net_file, out_dir)
+    rel_net = Path(os.path.relpath(net_file, out_dir)).as_posix()
     with open(cfg_path, "w", encoding="utf-8") as f:
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n')
         f.write('<configuration>\n')
@@ -116,7 +120,7 @@ def generate_scenario_files(scenario_name, seed, out_dir="sumo_net/generated"):
         f.write(f'    <step-length value="{cfg["simulation"]["step_length_sec"]}"/>\n')
         f.write('  </time>\n')
         f.write('  <processing>\n')
-        f.write('    <time-to-teleport value="300"/>\n')
+        f.write(f'    <time-to-teleport value="{sim["teleport_after_sec"]}"/>\n')
         f.write('  </processing>\n')
         f.write('</configuration>\n')
 
@@ -125,7 +129,7 @@ def generate_scenario_files(scenario_name, seed, out_dir="sumo_net/generated"):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--scenario", default="S1", choices=["S1", "S2", "S3"])
+    parser.add_argument("--scenario", default="S1", choices=load_config()["scenarios"])
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     generate_scenario_files(args.scenario, args.seed)

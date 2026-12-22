@@ -1,4 +1,8 @@
+import hashlib
 import json
+import math
+from pathlib import Path
+from uuid import uuid4
 import os
 import queue
 import threading
@@ -348,6 +352,11 @@ def start_command_listener(bootstrap_servers, topic, group_id, cmd_queue, stop_e
         consumer.close()
 
 
+def seconds(interval):
+    value, unit = interval.split()
+    return float(value) * {"second": 1, "minute": 60, "millisecond": 0.001}[unit.rstrip("s")]
+
+
 def main():
     config_path = os.getenv("CONFIG_PATH", "/app/config/config.yaml")
     cfg = load_yaml(config_path)
@@ -359,6 +368,8 @@ def main():
     de_cfg = cfg["decision_engine"]
     split_cfg = de_cfg.get("adaptive_split", {})
 
+    run_id = uuid4().hex
+    max_age_ms = 1000 * float(de_cfg["max_message_age_sec"])
     control_mode = os.getenv("CONTROL_MODE", "adaptive").lower()
     scenario = os.getenv("SCENARIO", "S1").upper()
     seed = int(os.getenv("RANDOM_SEED", "42"))
@@ -384,7 +395,13 @@ def main():
     rebalance_interval = float(de_cfg.get("min_control_interval_sec", 30.0))
     plans_cfg = de_cfg["signal_plans"]
     adaptive_split_enabled = bool(split_cfg.get("enabled", True))
-    rolling_window_sec = int(split_cfg.get("rolling_window_sec", 120))
+    split_override = os.getenv("ADAPTIVE_SPLIT", "").strip().lower()
+    if control_mode not in ("fixed", "adaptive") or split_override not in ("", "true", "false"):
+        raise ValueError("CONTROL_MODE veya ADAPTIVE_SPLIT geçersiz.")
+    if split_override:
+        adaptive_split_enabled = split_override == "true"
+    adaptive_split_enabled = adaptive_split_enabled and control_mode == "adaptive"
+    rolling_window_sec = math.ceil(split_cfg["rolling_window_sec"] / sim_cfg["step_length_sec"])
     min_samples_for_split = int(split_cfg.get("min_samples_for_split", 30))
     split_blend_alpha = float(split_cfg.get("blend_alpha", 0.5))
     split_min_diff_sec = float(split_cfg.get("min_diff_sec", 2.0))
@@ -393,6 +410,8 @@ def main():
     ch_client = connect_clickhouse(ch_host, ch_port, ch_db)
 
     sumocfg_path = f"{generated_dir}/{scenario}_seed{seed}.sumocfg"
+    route_path = Path(generated_dir) / f"{scenario}_seed{seed}.rou.xml"
+    route_sha256 = hashlib.sha256(route_path.read_bytes()).hexdigest()
     sumo_cmd = [
         "sumo",
         "-c", sumocfg_path,
@@ -407,7 +426,7 @@ def main():
         flush=True,
     )
 
-    intersections = metadata["intersections"]
+    intersections = {k: metadata["intersections"][k] for k in sim_cfg["intersections"]}
     phase_meta_by_k, lane_history = build_intersection_phase_meta(
         intersections,
         rolling_window_sec=rolling_window_sec,
@@ -419,7 +438,7 @@ def main():
     prev_stopped_vehicles = {k: set() for k in intersections}
 
     for k_id, info in intersections.items():
-        apply_signal_plan_to_tls(
+        applied, _ = apply_signal_plan_to_tls(
             info["tls_id"],
             plans_cfg[baseline_level],
             phase_meta=phase_meta_by_k.get(k_id),
@@ -430,6 +449,8 @@ def main():
             blend_alpha=split_blend_alpha,
             min_diff_sec=split_min_diff_sec,
         )
+        if not applied:
+            raise RuntimeError(f"{k_id} başlangıç planı uygulanamadı.")
         active_plan_levels[k_id] = baseline_level
         active_plans[k_id] = plans_cfg[baseline_level]["plan_id"]
         last_rebalance_sim[k_id] = 0.0
@@ -460,6 +481,8 @@ def main():
             failed_records += 1
 
     step = 0
+    wall_duration_sec = None
+    first_emitted_at_ms = None
     last_sim_time = 0.0
     expected_records = 0
     departed_vehicles_total = 0
@@ -476,12 +499,14 @@ def main():
     run_start_wall = time.monotonic()
 
     try:
-        while step < duration_sec and traci.simulation.getMinExpectedNumber() > 0:
+        while last_sim_time < duration_sec:
             traci.simulationStep()
             sim_time = traci.simulation.getTime()
             last_sim_time = sim_time
             now_utc = datetime.now(timezone.utc)
-            emitted_at_ms = time.time() * 1000.0
+            emitted_at_ms = now_utc.timestamp() * 1000.0
+            if first_emitted_at_ms is None:
+                first_emitted_at_ms = emitted_at_ms
 
             teleport_count_total += int(traci.simulation.getStartingTeleportNumber())
 
@@ -503,11 +528,12 @@ def main():
                     cmd_mode = str(cmd.get("control_mode", "")).lower()
                     cmd_seed = cmd.get("seed")
                     if (
-                        cmd_scenario != scenario
+                        cmd.get("run_id") != run_id
+                        or cmd_scenario != scenario
                         or cmd_mode != control_mode
                         or cmd_seed is None
                         or int(cmd_seed) != seed
-                        or cmd_age_ms > 60000.0
+                        or not 0 <= cmd_age_ms <= max_age_ms
                     ):
                         print(
                             f"[SKIP] Eski/uyumsuz komut atlandi | cmd=({cmd_scenario},{cmd_mode},{cmd_seed}) "
@@ -534,6 +560,7 @@ def main():
                             min_diff_sec=split_min_diff_sec,
                         )
                         if applied:
+                            previous_plan = active_plans[target_k]
                             plan_updates_count += 1
                             active_plan_levels[target_k] = density_level
                             active_plans[target_k] = plan_obj["plan_id"]
@@ -546,7 +573,8 @@ def main():
                             ch_client.insert(
                                 latency_table,
                                 [[
-                                    now_utc,
+                                    run_id, sim_time, previous_plan, plan_obj["plan_id"], cmd["reason"],
+                                    datetime.now(timezone.utc),
                                     scenario,
                                     control_mode,
                                     seed,
@@ -555,6 +583,7 @@ def main():
                                     float(round(current_rps, 2)),
                                 ]],
                                 column_names=[
+                                    "run_id", "sim_time", "previous_plan", "new_plan", "reason",
                                     "event_time",
                                     "scenario",
                                     "control_mode",
@@ -634,6 +663,7 @@ def main():
                 avg_occ = sum(occupancies) / len(occupancies) if occupancies else 0.0
 
                 payload = {
+                    "run_id": run_id,
                     "event_time": now_utc.isoformat(),
                     "emitted_at_ms": emitted_at_ms,
                     "sim_time": sim_time,
@@ -672,6 +702,20 @@ def main():
             if step_delay > 0:
                 time.sleep(step_delay)
 
+        producer.flush(timeout=15)
+        wall_duration_sec = max(time.monotonic() - run_start_wall, 0.001)
+        stop_event.set()
+        # Gerçek saat ilerledikçe son iki pencereyi kapat. Bu iletiler ölçüm
+        # değildir, ACK sayacına veya ClickHouse istatistiklerine katılmaz.
+        spark = cfg["spark"]
+        drain_seconds = sum(seconds(spark[k]) for k in (
+            "window_duration", "watermark_delay", "trigger_interval"
+        ))
+        time.sleep(drain_seconds)
+        producer.send(raw_topic, value={
+            "run_id": run_id, "event_time": datetime.now(timezone.utc).isoformat(),
+        }).get(timeout=15)
+
     finally:
         stop_event.set()
         if listener_thread is not None:
@@ -686,7 +730,7 @@ def main():
         except Exception as exc:
             print(f"[WARN] TraCI kapatilirken hata: {exc}", flush=True)
 
-        wall_duration_sec = max(time.monotonic() - run_start_wall, 0.001)
+        wall_duration_sec = wall_duration_sec or max(time.monotonic() - run_start_wall, 0.001)
         avg_travel_time = (
             sum(completed_travel_times) / len(completed_travel_times)
             if completed_travel_times
@@ -714,6 +758,10 @@ def main():
         actual_rps = final_acked / wall_duration_sec
 
         summary = {
+            "run_id": run_id,
+            "first_emitted_at_ms": first_emitted_at_ms,
+            "route_sha256": route_sha256,
+            "adaptive_split": adaptive_split_enabled,
             "scenario": scenario,
             "control_mode": control_mode,
             "seed": seed,

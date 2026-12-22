@@ -100,3 +100,15 @@ logs/
 *.swo
 .DS_Store
 Thumbs.db
+
+# Referans ölçümleri ve raporlar depoda, yeni deneyler yerelde kalır.
+!report_results/experiment_summary.csv
+!report_results/run_details.csv
+!report_results/run_details_raw.csv
+!report_results/reference/*.csv
+/report_results/runs/
+/report_results_overnight/
+/report_results_backup_*/
+/backup_pre_*/
+/2026-12-06-23-48-23/
+/sumo_net/generated/

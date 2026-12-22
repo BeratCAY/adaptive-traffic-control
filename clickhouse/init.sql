@@ -44,3 +44,18 @@ CREATE TABLE IF NOT EXISTS traffic_db.system_latency_logs (
     records_per_sec Float32
 ) ENGINE = MergeTree()
 ORDER BY (scenario, control_mode, seed, event_time);
+-- Önceki koşular boş kimlik taşır. Mevcut veri birimlerini silmeden güncelle.
+ALTER TABLE traffic_db.intersection_metrics
+    ADD COLUMN IF NOT EXISTS run_id String DEFAULT '',
+    ADD COLUMN IF NOT EXISTS active_plan String DEFAULT '',
+    ADD COLUMN IF NOT EXISTS sim_time Float64 DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS sample_count UInt32 DEFAULT 0;
+
+ALTER TABLE traffic_db.signal_plan_changes ADD COLUMN IF NOT EXISTS run_id String DEFAULT '';
+
+ALTER TABLE traffic_db.system_latency_logs
+    ADD COLUMN IF NOT EXISTS run_id String DEFAULT '',
+    ADD COLUMN IF NOT EXISTS sim_time Float64 DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS previous_plan String DEFAULT '',
+    ADD COLUMN IF NOT EXISTS new_plan String DEFAULT '',
+    ADD COLUMN IF NOT EXISTS reason String DEFAULT '';

@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 import os
 import time
@@ -99,6 +100,8 @@ def evaluate_density_with_hysteresis(metrics, current_level, thresholds, hystere
 
 
 def main():
+    ready = Path("/tmp/stream-ready")
+    ready.unlink(missing_ok=True)
     config_path = os.getenv("CONFIG_PATH", "/app/config/config.yaml")
     cfg = load_yaml(config_path)
 
@@ -126,7 +129,9 @@ def main():
     consecutive_req = int(de_cfg["consecutive_windows_required"])
     min_interval_sec = float(de_cfg["min_control_interval_sec"])
     hysteresis_ratio = float(de_cfg["hysteresis_ratio"])
-    run_reset_time_drop_sec = float(de_cfg.get("run_reset_time_drop_sec", 120.0))
+    slide, unit = cfg["spark"]["slide_duration"].split()
+    slide_sec = float(slide) * {"second": 1, "minute": 60, "millisecond": 0.001}[unit.rstrip("s")]
+    max_age_ms = float(de_cfg["max_message_age_sec"]) * 1000
     thresholds = de_cfg["thresholds"]
     signal_plans = de_cfg["signal_plans"]
     baseline_level = cfg["simulation"].get("baseline_plan", "MEDIUM").upper()
@@ -136,6 +141,12 @@ def main():
     ch_client = connect_clickhouse(ch_host, ch_port, ch_db)
 
     state = {}
+    # "latest" konumunu ilk ölçümden önce belirle.
+    while not consumer.assignment():
+        consumer.poll(timeout_ms=500)
+    for partition in consumer.assignment():
+        consumer.position(partition)
+    ready.touch()
 
     print(
         f"[OK] Decision Engine hazir | Mod: {control_mode} | SenaryoFiltre: {env_scenario or 'ALL'} "
@@ -146,7 +157,8 @@ def main():
     for message in consumer:
         msg = message.value
         k_id = msg.get("intersection_id")
-        if not k_id or control_mode != "adaptive":
+        run_id = msg.get("run_id")
+        if not k_id or not run_id or control_mode != "adaptive":
             continue
 
         msg_mode = str(msg.get("control_mode", control_mode)).lower()
@@ -163,16 +175,17 @@ def main():
         raw_emitted = msg.get("source_emitted_at_ms")
         source_emitted_ms = float(raw_emitted) if raw_emitted is not None else (time.time() * 1000.0)
         msg_age_ms = (time.time() * 1000.0) - source_emitted_ms
-        if msg_age_ms > 60000.0:
+        if not 0 <= msg_age_ms <= max_age_ms:
             continue
 
-        run_key = (msg_scenario, msg_mode, msg_seed)
+        run_key = (run_id, msg_scenario, msg_mode, msg_seed)
         sim_time = float(msg.get("sim_time", 0.0))
         window_end = str(msg.get("window_end", ""))
 
-        if k_id not in state:
-            state[k_id] = {
-                "run_key": run_key,
+        key = (k_id, run_key)
+        if key not in state:
+            state = {k: v for k, v in state.items() if time.monotonic() - v["seen"] <= max_age_ms}
+            state[key] = {
                 "current_level": baseline_level,
                 "candidate_level": None,
                 "consecutive_count": 0,
@@ -181,21 +194,20 @@ def main():
                 "last_change_sim_time": -min_interval_sec,
             }
 
-        st = state[k_id]
-
-        if run_key != st["run_key"] or sim_time < st["max_sim_time"] - run_reset_time_drop_sec:
-            st["run_key"] = run_key
-            st["current_level"] = baseline_level
-            st["candidate_level"] = None
-            st["consecutive_count"] = 0
-            st["last_window_end"] = ""
-            st["max_sim_time"] = -1.0
-            st["last_change_sim_time"] = -min_interval_sec
-
-        if window_end and st["last_window_end"] and window_end <= st["last_window_end"]:
+        st = state[key]
+        st["seen"] = time.monotonic()
+        if sim_time < st["max_sim_time"]:
             continue
-
-        st["last_window_end"] = window_end
+        if not window_end:
+            continue
+        end = datetime.fromisoformat(window_end)
+        if st["last_window_end"]:
+            gap = (end - st["last_window_end"]).total_seconds()
+            if gap <= 0:
+                continue
+            if gap > slide_sec:
+                st["consecutive_count"] = 0
+        st["last_window_end"] = end
         if sim_time > st["max_sim_time"]:
             st["max_sim_time"] = sim_time
 
@@ -232,6 +244,7 @@ def main():
             now_utc = datetime.now(timezone.utc)
 
             command_payload = {
+                "run_id": run_id,
                 "event_time": now_utc.isoformat(),
                 "sim_time": sim_time,
                 "scenario": msg_scenario,
@@ -243,12 +256,12 @@ def main():
                 "source_emitted_at_ms": source_emitted_ms,
                 "reason": reason,
             }
-            producer.send(cmd_topic, value=command_payload)
-            producer.flush()
+            producer.send(cmd_topic, value=command_payload).get(timeout=15)
 
             ch_client.insert(
                 changes_table,
                 [[
+                    run_id,
                     now_utc,
                     sim_time,
                     msg_scenario,
@@ -261,6 +274,7 @@ def main():
                     reason,
                 ]],
                 column_names=[
+                    "run_id",
                     "event_time",
                     "sim_time",
                     "scenario",

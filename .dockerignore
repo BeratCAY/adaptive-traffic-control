@@ -1,0 +1,10 @@
+*
+!config/
+!config/**
+!services/
+!services/**
+!sumo_net/
+!sumo_net/**
+sumo_net/generated/
+**/__pycache__/
+**/*.pyc

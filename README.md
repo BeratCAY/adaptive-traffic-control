@@ -1,419 +1,134 @@
+# Adaptif trafik sinyal kontrolü
 
-# Gerçek Zamanlı Büyük Veri Tabanlı Adaptif Trafik Sinyal Kontrol Sistemi
+Midtown Manhattan’daki üç bağlantılı sinyal grubunda (K1, K2, K3) sabit zamanlı kontrolü eşik tabanlı kontrolle karşılaştırır. Yol geometrisi OpenStreetMap’ten alınmıştır. Araç talebi sentetiktir.
 
-📌 **In This Document:**
-1. [Proje Tanımı ve Amacı](#1-proje-tanımı-ve-amacı)
-2. [Geliştirme Ortamı ve Kullanılan Teknolojiler](#2-geliştirme-ortamı-ve-kullanılan-teknolojiler)
-3. [Sistem Mimarisi ve Veri Akışı](#3-sistem-mimarisi-ve-veri-akışı)
-4. [Veritabanı Şeması ve Veri Modeli](#4-veritabanı-şeması-ve-veri-modeli)
-5. [Ön Gereksinimler ve Kurulum](#5-ön-gereksinimler-ve-kurulum)
-6. [Çalıştırma Komutları ve Deney Otomasyonu](#6-çalıştırma-komutları-ve-deney-otomasyonu)
-7. [Doğrulama ve Test Adımları](#7-doğrulama-ve-test-adımları)
-8. [Proje Dizin Yapısı](#8-proje-dizin-yapısı)
+[Proje raporu ve grafikler](report/Adaptif-Trafik-Raporu.pdf) · [Eşit ağırlıklı karşılaştırma](report_results/reference/experiment_summary.md) · [18 koşu](report_results/run_details.csv) · [Deney ayarları](config/config.yaml)
 
----
+## İlk çalıştırma
 
-## 1. Proje Tanımı ve Amacı
+Docker Desktop’ta Linux konteynerlerini veya Docker Engine ile Compose v2’yi kullanın. İlk derleme imaj, paket ve Grafana eklentisi için internet gerektirir. Ağ, OSM ve kavşak dosyaları depoda hazırdır. Paketi açıp docker-compose.yml dosyasının bulunduğu proje kökünde çalıştırın.
 
-Geleneksel **sabit zamanlı (fixed-time)** trafik sinyalizasyon sistemleri, gün içindeki ani trafik talep dalgalanmalarına, zirve saat yoğunluklarına veya şerit kapanması gibi beklenmedik kapasite düşüşlerine dinamik olarak uyum sağlayamamaktadır. Bu durum kavşaklarda kuyruk uzamasına, bekleme sürelerinin artmasına ve koridor genelinde akış verimliliğinin düşmesine yol açar.
-
-Bu projenin temel amacı; gerçek bir kentsel yol ağı üzerinde çalışan mikroskobik trafik simülasyonundan elde edilen anlık araç ve kavşak verilerini **yakın gerçek zamanlı (near real-time)** büyük veri boru hattı üzerinden işleyen, eşik (threshold) ve histerezis (hysteresis) kurallarına dayalı **kapalı çevrim (closed-loop) adaptif trafik sinyal kontrolü** gerçekleştiren modüler ve yeniden üretilebilir bir yazılım altyapısı sunmaktır.
-
-### Temel Hedefler ve Kapsam
-* **Gerçek Yol Ağı ve Bağlantılı Kavşaklar:** OpenStreetMap (OSM) üzerinden **Midtown Manhattan (Madison Avenue Koridoru: E 45th St – E 48th St)** bölgesine ait gerçek yol geometrisi alınarak birbirini doğrudan etkileyen ardışık 3 sinyalize kavşak (`K1`, `K2`, `K3`) modellenmiştir.
-* **Katmanlı ve Ayrık Mimari:** Akış analizi katmanı (Apache Spark Structured Streaming) ile karar/kontrol katmanı (Decision Engine) birbirinden tamamen izole edilmiştir. Analiz katmanı yalnızca zaman penceresi metriklerini hesaplar; sinyal planı seçim kararları bağımsız karar servisi tarafından üretilir.
-* **Kararlılık Mekanizmaları (Hysteresis & Minimum Kontrol Aralığı):** Eşik sınırlarında trafik ışıklarının sürekli plan değiştirerek kararsızlığa (oscillation) düşmesini engellemek amacıyla **%15 asimetrik eşik payı (hysteresis)**, **ardışık 2 pencere doğrulaması** ve plan değişimi sonrası **30 saniyelik minimum kontrol aralığı** uygulanmaktadır.
-* **Adil Deneysel Karşılaştırma:** Sistem, aynı yol ağı, aynı rota dosyaları, aynı simülasyon süresi (3600 sn) ve aynı rastgele tohum (`seed`) değerleri altında hem **Sabit Zamanlı (`fixed`)** hem de **Eşik Tabanlı Adaptif (`adaptive`)** kontrol modlarında çalıştırılarak performans farkı bilimsel metriklerle ölçülür.
-
-### Trafik Senaryoları
-| Senaryo Kodu | Senaryo Adı | Teknik Tanım ve Simülasyon Koşulu |
-| :--- | :--- | :--- |
-| **S1** | Normal Trafik (Baz Senaryo) | Saatte 750 araçlık dengeli baz trafik akışının bulunduğu temel referans senaryosudur. |
-| **S2** | Yüksek Yoğunluk (Talep Artışı) | Zirve saat (rush hour) etkisini modellemek üzere `600–2400.` saniyeler arasında ana arter yönünde trafik talebinin **2.3 kat** artırıldığı senaryodur. |
-| **S3** | Bozulma Senaryosu (Kapasite Azalması) | `900–2700.` saniyeler arasında `K2` kavşağı girişindeki ana şeritlerden birinin trafiğe kapatıldığı (`closingLaneReroute`) ve yan yollardan yüksek araç katılımının gerçekleştiği senaryodur. |
-
----
-
-## 2. Geliştirme Ortamı ve Kullanılan Teknolojiler
-
-Tüm bileşenler platform bağımsız çalışabilmesi ve başka bir bilgisayarda tek komutla ayağa kalkabilmesi için Docker konteynerleri içinde paketlenmiştir.
-
-| Katman | Teknoloji / Araç | Sürüm | Sistemdeki Görevi |
-| :--- | :--- | :--- | :--- |
-| **Harita ve Ağ Oluşturma** | OpenStreetMap + `netconvert` | OSM XML / SUMO 1.18+ | Gerçek dünya yol geometrisinin indirilmesi ve motorlu taşıt yol ağına (`.net.xml`) dönüştürülmesi |
-| **Trafik Simülasyonu** | Eclipse SUMO + `TraCI` | Python 3.11 | Mikroskobik düzeyde araç hareketlerinin simülasyonu, telemetri okuma ve sinyal faz sürelerinin canlı güncellenmesi |
-| **Mesaj Kuyruğu (Streaming)** | Apache Kafka (KRaft Modu) | `3.7.0` | Zookeeper gerektirmeden yüksek frekanslı telemetri, pencere metriği ve sinyal komut akışlarının yönetimi |
-| **Akış İşleme (Stream Analytics)** | Apache Spark Structured Streaming | `3.5.1` (PySpark) | `10 saniyelik` kayan pencerelerde (`5 saniye` kayma adımı) kavşak bazlı trafik göstergelerinin hesaplanması |
-| **Karar Motoru** | Python Decision Engine | `3.11` | Eşik aşımı, hysteresis, ardışık pencere onayı ve minimum bekleme kurallarına göre sinyal planı seçimi |
-| **Zaman Serisi Veritabanı** | ClickHouse Server | `24.8` | Pencere metrikleri, sinyal değişim geçmişi ve uçtan uca (E2E) gecikme kayıtlarının analitik depolanması |
-| **Görselleştirme ve İzleme** | Grafana + ClickHouse Plugin | `11.2.0` | Canlı kavşak durumları, aktif sinyal planları, kuyruk/bekleme grafikleri ve gecikme izleme paneli |
-| **Orkestrasyon** | Docker & Docker Compose | Compose v2 | Tüm mikroservislerin ağ, bağımlılık ve sağlık kontrolleriyle (healthcheck) tek komutla başlatılması |
-
----
-
-## 3. Sistem Mimarisi ve Veri Akışı
-
-### Uçtan Uca Kapalı Çevrim Mimari Diyagramı
-
-```text
-+-------------------+       +------------------------+       +-----------------------+
-|   OpenStreetMap   | ----> |     SUMO + TraCI       | ----> |   Apache Kafka        |
-| (Gerçek Yol Ağı)  |       | (Simülasyon & Producer)|       | traffic.raw.telemetry |
-+-------------------+       +------------------------+       +-----------------------+
-                                       ^                                 |
-                                       | (Sinyal Planı                   v
-                                       |  Güncelleme)        +-----------------------+
-                                       |                     |   Spark Structured    |
-                                       |                     |       Streaming       |
-                                       |                     | (10s Window / 5s Slide|
-                                       |                     +-----------------------+
-                                       |                            |          |
-+-----------------------+              |                            |          v
-|  Grafana Dashboard    |              |                            |  +---------------+
-| (Canlı İzleme Paneli) | <------------+----------------------------+->|  ClickHouse   |
-+-----------------------+              |                            |  |  (traffic_db) |
-                                       |                            |  +---------------+
-                                       |                            v
-                            +-----------------------+        +-----------------------+
-                            |    Apache Kafka       | <----- |    Decision Engine    |
-                            |traffic.signal.commands|        | (Threshold+Hysteresis)|
-                            +-----------------------+        +-----------------------+
-
-```
-
-### Veri Akışı ve Karar Döngüsü Adımları
-
-1. **Harita ve Senaryo Hazırlığı:** `sumo-bridge` konteyneri ilk açılışta `manhattan.net.xml` dosyasını kontrol eder; mevcut değilse Overpass API üzerinden OSM verisini indirip `netconvert` ile dönüştürür ve `K1, K2, K3` kavşaklarını `network_metadata.json` dosyasına eşler. Ardından seçili senaryo (`S1/S2/S3`) ve `RANDOM_SEED` için rota dosyalarını üretir.
-2. **Telemetri Üretimi (1 Hz):** Her simülasyon adımında (`1.0 sn`), `bridge.py` servisi `TraCI` aracılığıyla her kavşağın giriş kenarlarındaki duran araç sayısını (`queue_length`), ortalama bekleme süresini (`avg_wait_time`), ortalama hızı (`avg_speed`), şerit doluluk oranını (`occupancy`), kavşaktan geçen araç sayısını (`throughput`) ve yeni duraklama sayısını (`stop_count`) okuyarak `traffic.raw.telemetry` topic'ine yazar.
-3. **Pencere Tabanlı Akış Analizi:** `spark-processor` servisi ham telemetri akışını `10 saniyelik` zaman pencerelerinde (`5 saniye` kayma aralığı ve `5 saniye` watermark gecikme toleransı ile) toplulaştırır. Elde edilen sonuçları hem ClickHouse `intersection_metrics` tablosuna kaydeder hem de `traffic.windowed.metrics` topic'ine yayınlar.
-4. **Eşik ve Histerezis Değerlendirmesi:** `decision-engine` servisi pencere metriklerini değerlendirerek kavşak yoğunluğunu `LOW`, `MEDIUM` veya `HIGH` olarak sınıflandırır:
-* Yoğunluk artarken (`LOW -> MEDIUM` veya `MEDIUM -> HIGH`) yapılandırmadaki tam eşik değerleri (`T`) kullanılır.
-* Yoğunluk azalırken (`HIGH -> MEDIUM` veya `MEDIUM -> LOW`) metriklerin `T * (1 - 0.15)` sınırının altına düşmesi beklenir.
-* Aday seviye **ardışık 2 pencerede** doğrulandığında ve son plan değişiminden itibaren en az **30 simülasyon saniyesi** geçtiğinde `traffic.signal.commands` topic'ine komut gönderilir.
-
-
-5. **Kapalı Çevrim Sinyal Uygulaması ve Gecikme Ölçümü:** `sumo-bridge` arka plan dinleyicisi gelen komutu `TraCI` üzerinden ilgili kavşağın trafik ışığı faz programına (`PLAN_LOW`, `PLAN_MEDIUM`, `PLAN_HIGH`) anında uygular ve verinin üretildiği milisaniye ile kararın uygulandığı milisaniye arasındaki **uçtan uca gecikmeyi (E2E latency)** ClickHouse `system_latency_logs` tablosuna kaydeder.
-
-### Sinyal Planları ve Eşik Parametreleri (`config/config.yaml`)
-
-| Yoğunluk Seviyesi | Plan Kodu | Ana Arter Yeşil Süresi | Yan Yol Yeşil Süresi | Sarı Işık Süresi | Tetikleme Kriteri (Herhangi Biri) |
-| --- | --- | --- | --- | --- | --- |
-| **LOW** | `PLAN_LOW` | 25 sn | 20 sn | 3 sn | Kuyruk `< 6` araç, Bekleme `< 20.0` sn, Doluluk `< %35` |
-| **MEDIUM** | `PLAN_MEDIUM` | 40 sn | 20 sn | 3 sn | Kuyruk `>= 6` araç veya Bekleme `>= 20.0` sn veya Doluluk `>= %35` |
-| **HIGH** | `PLAN_HIGH` | 60 sn | 15 sn | 3 sn | Kuyruk `>= 14` araç veya Bekleme `>= 45.0` sn veya Doluluk `>= %65` |
-
----
-
-## 4. Veritabanı Şeması ve Veri Modeli
-
-Sistem açılışında `clickhouse/init.sql` betiği otomatik olarak çalışır ve `traffic_db` veritabanı altında `MergeTree` motoruna sahip 3 analitik tablo oluşturur:
-
-```text
-+----------------------------------+       +----------------------------------+
-|       intersection_metrics       |       |       signal_plan_changes        |
-+----------------------------------+       +----------------------------------+
-| PK/Sort: scenario, control_mode, |       | PK/Sort: scenario, control_mode, |
-|          seed, intersection_id,  |       |          seed, intersection_id,  |
-|          window_end              |       |          event_time              |
-+----------------------------------+       +----------------------------------+
-| event_time       DateTime64(3)   |       | event_time       DateTime64(3)   |
-| window_start     DateTime64(3)   |       | sim_time         Float32         |
-| window_end       DateTime64(3)   |       | scenario         String          |
-| scenario         String          |       | control_mode     String          |
-| control_mode     String          |       | seed             UInt32          |
-| seed             UInt32          |       | intersection_id  String          |
-| intersection_id  String          |       | density_level    String          |
-| queue_length     Float32         |       | previous_plan    String          |
-| avg_wait_time    Float32         |       | new_plan         String          |
-| avg_speed        Float32         |       | reason           String          |
-| occupancy        Float32         |       +----------------------------------+
-| throughput       UInt32          |
-| stop_count       UInt32          |       +----------------------------------+
-+----------------------------------+       |       system_latency_logs        |
-                                           +----------------------------------+
-                                           | PK/Sort: scenario, control_mode, |
-                                           |          seed, event_time        |
-                                           +----------------------------------+
-                                           | event_time       DateTime64(3)   |
-                                           | scenario         String          |
-                                           | control_mode     String          |
-                                           | seed             UInt32          |
-                                           | intersection_id  String          |
-                                           | e2e_latency_ms   Float32         |
-                                           | records_per_sec  Float32         |
-                                           +----------------------------------+
-
-```
-
----
-
-## 5. Ön Gereksinimler ve Kurulum
-
-### Sistem ve Yazılım Gereksinimleri
-
-Bu projeyi yerel bilgisayarınızda veya bir sunucuda çalıştırmak için aşağıdaki araçların kurulu olması yeterlidir (SUMO, Apache Kafka, Apache Spark veya ClickHouse'u yerel işletim sisteminize ayrı ayrı kurmanıza gerek yoktur):
-
-* **Docker Engine:** Sürüm `24.0+`
-* **Docker Compose:** Sürüm `v2.20+` (`docker compose` komutu aktif olmalıdır)
-* **Git:** Depoyu klonlamak için
-* **Python 3.10+:** Yalnızca çoklu deney otomasyon betiğini (`run_experiments.py`) ana makineden çalıştırmak isterseniz gereklidir (standart Python standart kütüphanesi dışında ek paket gerektirmez).
-* **Donanım Önerisi:** En az 4 CPU çekirdeği, 8 GB RAM ve Docker imajları için ~5 GB boş disk alanı.
-* **Kullanılan Ağ Portları:** `3000` (Grafana), `8123` (ClickHouse HTTP), `9000` (ClickHouse Native), `9092` (Kafka Broker) portlarının boşta olması gerekir.
-
-### Kurulum Adımları
-
-1. **Depoyu Bilgisayarınıza Klonlayın:**
-```bash
-git clone <REPO_URL>
-cd adaptive-traffic-bigdata
-
-```
-
-
-2. **Ortam Değişkenlerini (`.env`) Kontrol Edin:**
-Proje kök dizininde yer alan `.env` dosyası varsayılan çalışma parametrelerini içerir. İhtiyacınıza göre düzenleyebilirsiniz:
-```env
-CONTROL_MODE=adaptive          # fixed (Sabit Zamanlı) veya adaptive (Eşik Tabanlı Adaptif)
-SCENARIO=S1                    # S1 (Normal), S2 (Yüksek Yoğunluk) veya S3 (Bozulma)
-RANDOM_SEED=42                 # Deney tekrarlanabilirliği için rastgele tohum değeri
-KAFKA_BROKER=kafka:9092
-CLICKHOUSE_HOST=clickhouse
-CLICKHOUSE_PORT=8123
-CLICKHOUSE_DB=traffic_db
-
-```
-
-
-3. **Harita İndirme İsteğe Bağlı Notu:**
-İlk çalıştırmada `sumo-bridge` konteyneri OpenStreetMap Overpass API üzerinden Manhattan haritasını otomatik indirir. Eğer çevrimdışı (offline) bir ortamda çalıştıracaksanız, internet erişimi olan bir ortamda bir kez çalıştırdıktan sonra oluşan `sumo_net/manhattan.net.xml` ve `sumo_net/network_metadata.json` dosyalarını depoda tutmanız yeterlidir.
-
----
-
-## 6. Çalıştırma Komutları ve Deney Otomasyonu
-
-### Tek Komutla Sistemi Başlatma (Varsayılan Senaryo)
-
-Tüm mikroservisleri derlemek ve tek komutla ayağa kaldırmak için proje kök dizininde şu komutu çalıştırın:
-
-```bash
-docker compose up --build
-
-```
-
-Arka planda (detached modda) çalıştırmak için:
-
-```bash
+```sh
 docker compose up -d --build
-
+docker compose ps -a
+docker compose logs -f sumo-bridge
 ```
 
-### Farklı Senaryo ve Kontrol Modlarıyla Çalıştırma
+- Varsayılan koşu S1, adaptif kontrol ve tohum 42’dir. Her koşu 3.600 simülasyon saniyesi sürer. Gerçek süre donanıma bağlıdır. Başlangıçta Spark ilk Kafka konumunu alana kadar üretici bekler.
+- [Grafana panelini açın](http://localhost:3000/d/adaptive-traffic-live). Yeni bir kurulumda yerel kullanıcı ve ilk parola `admin` değerindedir. Var olan Grafana biriminde kendi parolanızı kullanın. İlk kapalı pencere gelince K1–K3 satırları görünür.
+- Panel, seçilen zaman aralığındaki en son koşuyu gösterir. Kuyruk ve bekleme çizgileri, son pencerenin uygulanan planı, merkezi karar gecikmesi ve uygulama geçmişi aynı koşuya aittir. Sabit modda plan değişimi ve gecikme boş kalır. Önceki şemadan kalan kimliksiz satırlar panel dışında tutulur.
+- `schema-init` şemayı güncelleyip 0 koduyla çıkar. `sumo-bridge` sonunda `[SUMMARY_JSON]` yazar ve çıkar. Diğer servisler çalışmaya devam eder. Durdurmak için `docker compose down` kullanın. Adlandırılmış veri birimleri korunur.
+- 3000, 8123, 9000 ve 9092 yerel portları boş olmalıdır. Kafka istemcileri Compose ağında `kafka:9092` adresini kullanır.
 
-Kod içinde hiçbir değişiklik yapmadan ortam değişkenleriyle farklı deney modlarını başlatabilirsiniz:
+### Senaryo seçimi
 
-* **Senaryo S2 (Zirve Saat) — Adaptif Kontrol Modu:**
-```bash
-SCENARIO=S2 CONTROL_MODE=adaptive RANDOM_SEED=42 docker compose up --build
+PowerShell’de aşağıdaki örnek S2’yi sabit kontrolle başlatır. Aynı koşulu tekrar çalıştırmak için de bu komutu kullanabilirsiniz.
 
+```powershell
+$env:SCENARIO = "S2"
+$env:CONTROL_MODE = "fixed"
+$env:RANDOM_SEED = "101"
+docker compose up -d --build --force-recreate decision-engine sumo-bridge
 ```
 
+Bash’te eşdeğer komut şöyledir.
 
-* **Senaryo S2 (Zirve Saat) — Sabit Zamanlı (Fixed-Time) Kontrol Modu:**
-```bash
-SCENARIO=S2 CONTROL_MODE=fixed RANDOM_SEED=42 docker compose up --build
-
+```sh
+SCENARIO=S2 CONTROL_MODE=fixed RANDOM_SEED=101 docker compose up -d --build --force-recreate decision-engine sumo-bridge
 ```
 
+Başka bir çalıştırmada `CONTROL_MODE=adaptive` seçin. Yalnız plan etkisini ölçmek için adaptif modda `ADAPTIVE_SPLIT=false` ayarlayın. Boş değer YAML ayarını kullanır. PowerShell değişkenleri açık oturumda kalır. Varsayılana dönmek için yeni terminal açabilirsiniz.
 
-* **Senaryo S3 (Şerit Kapanması / Bozulma) — Adaptif Kontrol Modu:**
-```bash
-SCENARIO=S3 CONTROL_MODE=adaptive RANDOM_SEED=42 docker compose up --build
+| Senaryo | Temel talep (araç/saat) | Değişiklik |
+|---|---:|---|
+| S1 | 750 | Normal trafik |
+| S2 | 800 | 600–2.400 s arasında 2,3 kat talep |
+| S3 | 850 | 900–2.700 s arasında 1,6 kat talep, yan rota ağırlığı ve K2 girişinde bir şerit kapatma |
 
+## Deneyleri ve raporu üretme
+
+Çoklu deney betikleri için ana makinede Python 3.11 ve PyYAML gerekir. Komutları proje kökünde kullanın. İlk üç komut Docker’ı başlatmaz.
+
+```sh
+python -m pip install -r requirements.txt
+python rebuild_reference.py
+python run_experiments.py --dry-run
 ```
 
+- `python rebuild_reference.py` arşivdeki koşu, pencere, karar ve gecikme sayılarını denetler. Tohumları eşit ağırlıkla birleştirerek `report_results/reference/` içindeki özeti yeniler.
+- `python run_experiments.py --scenario S1 --seed 42` aynı rotayla bir sabit ve bir adaptif koşu yapar. Hızlı işlev kontrolü içindir.
+- `python run_experiments.py` üç senaryo × iki kontrol modu × üç tohum (42, 101, 2026) çalıştırır. Yeni dosyalar `report_results/runs/` altındaki tarihli klasöre yazılır. Her koşu için benzersiz kimlik kullanılır. Önceki tablolar ve raporlar korunur. Farklı rota özeti, eksik telemetri, yinelenen pencere veya eksik gecikme kaydı varsa deney hata verir.
+- `python run_overnight.py --dry-run` ek deneylerin listesini gösterir. `python run_overnight.py --until 10:00` temel tohumlarda yalnız plan modunu, ek tohumlarda üç modu da dener. Her tohum için S1–S3 çalışır. `report_results_overnight/` ayrı tutulur. Başarılı koşular sürdürme sırasında atlanır. Başlanmış koşu bitiş saatini geçebilir. Ana deney ile ek deney aynı servisleri kullandığından aynı anda çalıştırmayın.
 
+## Mimari
 
-### Tüm Deney Matrisini Otomatik Koşturma (18 Deney & Rapor Tablosu)
-
-`S1`, `S2` ve `S3` senaryolarını hem `fixed` hem de `adaptive` modlarda **3 farklı tohum (`42, 101, 2026`)** ile otomatik çalıştırmak ve ortalama sonuçları tablo haline getirmek için:
-
-```bash
-python3 run_experiments.py
-
+```mermaid
+flowchart LR
+    O[OpenStreetMap] --> N[netconvert ve rota üretimi] --> B[SUMO ve TraCI]
+    B -->|traffic.raw.telemetry| K[Kafka]
+    K --> S[Spark Structured Streaming]
+    S -->|traffic.windowed.metrics| M[Kafka]
+    M --> D[Karar servisi]
+    D -->|traffic.signal.commands| C[Kafka]
+    C --> B
+    S -->|Pencereler| H[(ClickHouse)]
+    D -->|Kararlar| H
+    B -->|Uygulama ve gecikme| H
+    H --> G[Grafana]
 ```
 
-Bu komut tamamlandığında `report_results/` klasörü altında iki çıktı dosyası üretilir:
+| Servis | İşlev |
+|---|---|
+| `sumo-bridge` | Her simülasyon adımında kavşak başına bir ölçüm üretir. Komutu TraCI ile uygular, devam eden fazın kalan süresini korur. |
+| `kafka` | Kafka 3.7.0, ham ölçüm, pencere özeti ve komut kanallarını taşır. |
+| `spark-processor` | PySpark 3.5.1 ile UTC olay zamanında 10 s genişliğinde, 5 s kayan pencereler kullanır. Gecikme payı 2 s, tetikleme 3 s’dir. |
+| `decision-engine` | Her kavşak ve koşu için ayrı durum tutar. Son iki penceredeki aday aynıysa ve önceki değişiklikten 30 simülasyon saniyesi geçtiyse komut üretir. |
+| `clickhouse`, `schema-init` | ClickHouse 24.8 içinde [şemayı](clickhouse/init.sql) oluşturur ve eski birimlere eksik sütunları ekler. |
+| `grafana` | Grafana 11.2 ve ClickHouse veri kaynağı ile [paneli](grafana/provisioning/dashboards/traffic_dashboard.json) yükler. |
 
-* `report_results/experiment_summary.md` (Markdown formatında karşılaştırma tablosu ve yüzdesel iyileşme oranları)
-* `report_results/experiment_summary.csv` (Grafik çizimi ve istatistiksel analiz için CSV çıktısı)
+### Eşikler ve yeşil süreler
 
-### Sistemi Durdurma ve Temizleme
+Önce HIGH, sonra MEDIUM kontrol edilir. Üç göstergeden biri eşiğe ulaşırsa ilgili seviye aday olur. Dönüşte etkin seviyenin eşikleri %15 azalır. Başlangıçta tüm kavşaklar MEDIUM kullanır.
 
-Konteynerleri durdurmak için:
+| Plan | Kuyruk (araç) | Bekleme (s) | Doluluk | Toplam yeşil bütçesi (s) | Faz sınırı (s) |
+|---|---:|---:|---:|---|---|
+| LOW | Alt bölge | Alt bölge | Alt bölge | 22 + (n − 1) × 16 | 12–28 |
+| MEDIUM | 4 | 15 | %7 | 28 + (n − 1) × 28 | 16–38 |
+| HIGH | 12 | 42 | %16 | 34 + (n − 1) × 28 | 20–40 |
 
-```bash
-docker compose down
+`n` yeşil faz sayısıdır. Sarı fazlar 3 s sürer. Sabit modda her yeşil faz 28 s alır. Adaptif modda `[PLAN]` toplam bütçeyi belirler. Yerel `[SPLIT]` dengelemesi son 180 simülasyon saniyesindeki şerit yüklerini kullanır. En az 45 örnek gerekir. Aynı plan içindeki güncellemede yeni dağılımın ağırlığı 0,25’tir. En büyük süre farkı 3 s altında kalırsa güncelleme yapılmaz.
 
+### Veri ve ölçüm tanımları
+
+- `intersection_metrics` pencerelerdeki kuyruk, araçların o andaki beklemesi, hız, doluluk ve son uygulanan planı saklar. Saatler gerçek zamana, `sim_time` simülasyona aittir. Örtüşen pencerelerin geçiş ve duruş toplamları doğrudan toplanamaz. Koşu toplamları SUMO sayacından alınır.
+- `signal_plan_changes` karar servisi tarafından gönderilen komutları kaydeder. `system_latency_logs` SUMO’ya uygulanan değişiklikleri kaydeder. E2E, ilgili pencerenin son ölçümünden TraCI güncellemesine kadar geçen gerçek süredir. Yerel dengeleme bu ölçüme girmez.
+- Geçiş sayısı, kavşak giriş kenarlarından ayrılmaları sayar. Bir araç birden fazla kez sayılabilir. Duruş, hızın 0,1 m/s altına indiği yeni gözlemdir. Seyahat süresi varan araçlar üzerinden hesaplanır. Ağda kalanlar için ayrıca geçen süre raporlanır.
+- Kafka ACK oranı üretim onayını ölçer. Yeni deneylerde Spark kayıt sayısı, tüm kapalı pencerelerin örnek sayısını örtüşme katsayısına bölerek hesaplanır. Koşu sonunda gerçek zamanlı bir kapanış iletisi son pencereleri ilerletir. Bu ileti trafik ölçümü sayılmaz.
+
+## Deney bulguları
+
+Aşağıdaki değerler arşivdeki 18 koşunun yeniden hesaplanan ortalamalarıdır. Her hücrede sabit → adaptif değerler gösterilir.
+
+| Senaryo | Bekleme (s) | Kuyruk (araç) | Seyahat (s) | Geçiş | Ortalama hız (m/s) | Duruş |
+|---|---:|---:|---:|---:|---:|---:|
+| S1 | 7,74 → 4,93 | 1,93 → 1,41 | 155,09 → 143,68 | 1.403 → 1.408,7 | 4,05 → 4,75 | 847 → 815,7 |
+| S2 | 33,36 → 33,93 | 7,69 → 8,67 | 311,15 → 346,27 | 1.785,7 → 1.804 | 3,13 → 3,40 | 1.449 → 1.565,7 |
+| S3 | 8,75 → 6,47 | 2,76 → 2,34 | 146,44 → 137,63 | 1.929 → 1.939,7 | 3,97 → 4,61 | 1.172 → 1.154,7 |
+
+S1 ve S3’te bekleme azaldı. S2’de seyahat süresi %11,3 uzadı. Üç tohum geniş kapsamlı bir genelleme için sınırlıdır. [İlk özet](report_results/experiment_summary.md) pencereleri birlikte ortaladığı için bazı değerler farklıdır. [Yeni özet](report_results/reference/experiment_summary.md) her tohuma eşit ağırlık verir. İlk deneylerde ham Spark kayıt sayacı yoktu. Yeni akış kontrollerinin kapsamı önceki koşulara uygulanmış sayılmaz.
+
+## Doğrulama ve sorun giderme
+
+```sh
+docker compose config --quiet
+docker compose logs --tail 40 schema-init spark-processor decision-engine sumo-bridge
+docker compose exec clickhouse clickhouse-client --query "SELECT run_id, scenario, control_mode, seed, uniqExact(intersection_id), count() FROM traffic_db.intersection_metrics WHERE run_id != '' GROUP BY run_id, scenario, control_mode, seed ORDER BY max(event_time) DESC LIMIT 6"
 ```
 
-Veritabanı hacimlerini (ClickHouse ve Grafana verilerini) tamamen sıfırlamak için:
+- Sağlıklı bir koşuda üç kavşak görünür. Panel boşsa zaman aralığını kontrol edin. Spark başlangıç günlüğünü ve `schema-init` çıkış kodunu inceleyin.
+- Yerel testler için Python 3.11 ortamında `python -m pip install -r requirements-test.txt` ve `python -m unittest discover -s tests -v` çalıştırın. SUMO yürütülebilir dosyası PATH’teyse TraCI testi iki kısa simülasyon yapar. Bu testte Kafka ve ClickHouse bellek içi karşılıklarla temsil edilir.
+- Başka ağ kullanırken [yapılandırmada](config/config.yaml) OSM, ağ ve üst veri için farklı dosya yolları belirleyin. `sumo_net/build_network.py` eksik dosyaları oluşturur. Üst verideki giriş/çıkışları ve sinyal gruplarını, S3 için seçilen çok şeritli yaklaşımı ve bağlantılı rotaları kontrol edin.
 
-```bash
-docker compose down -v
+## Kaynaklar
 
-```
-
----
-
-## 7. Doğrulama ve Test Adımları
-
-Sistemin tüm bileşenlerinin eksiksiz ve hatasız çalıştığını doğrulamak için aşağıdaki 5 kontrol adımını sırasıyla uygulayabilirsiniz.
-
-### Adım 1: Konteyner Sağlık Durumlarını Kontrol Etme
-
-Tüm servislerin `Up` ve altyapı servislerinin `(healthy)` durumda olduğunu doğrulayın:
-
-```bash
-docker compose ps
-
-```
-
-Beklenen çıktı: `traffic-kafka`, `traffic-clickhouse`, `traffic-grafana`, `traffic-spark-processor`, `traffic-decision-engine` ve `traffic-sumo-bridge` servislerinin aktif çalışıyor olmasıdır.
-
-### Adım 2: Servis Loglarını İzleme (Akış ve Sinyal Değişimi Doğrulaması)
-
-Simülasyonun ilerlediğini ve karar motorunun eşik aşımlarında sinyal planlarını güncellediğini görmek için logları kontrol edin:
-
-```bash
-docker logs -f traffic-sumo-bridge
-
-```
-
-Ayrı bir terminalde karar servisinin ürettiği plan değişimlerini izleyin:
-
-```bash
-docker logs -f traffic-decision-engine
-
-```
-
-Beklenen log örneği:
-
-```text
-[OK] SUMO simulasyonu basladi: /app/sumo_net/generated/S2_seed42.sumocfg | Mod: adaptive
-[SWITCH] t=645s | K2: PLAN_MEDIUM -> PLAN_HIGH | HIGH esigi asildi (Q=15.2, W=48.4s, Occ=0.68, factor=1.00)
-
-```
-
-### Adım 3: Apache Kafka Topic ve Mesaj Akışını Doğrulama
-
-Kafka üzerinde üç ana topic'in oluştuğunu ve ham telemetri verilerinin aktığını doğrulayın:
-
-```bash
-docker exec -it traffic-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
-
-```
-
-Canlı akan telemetri mesajlarından örnek 5 kayıt okumak için:
-
-```bash
-docker exec -it traffic-kafka /opt/kafka/bin/kafka-console-consumer.sh \
-  --bootstrap-server localhost:9092 \
-  --topic traffic.raw.telemetry \
-  --max-messages 5
-
-```
-
-### Adım 4: ClickHouse Veritabanı Kayıtlarını ve E2E Gecikmeyi Sorgulama
-
-Spark tarafından hesaplanan pencere metriklerinin ve gecikme kayıtlarının veritabanına yazıldığını HTTP API üzerinden test edin:
-
-```bash
-curl -s "http://localhost:8123/" --data-binary "
-SELECT
-    scenario,
-    control_mode,
-    count() AS kayit_sayisi,
-    round(avg(queue_length), 2) AS ort_kuyruk,
-    round(avg(avg_wait_time), 2) AS ort_bekleme_sn
-FROM traffic_db.intersection_metrics
-GROUP BY scenario, control_mode
-FORMAT PrettyCompact
-"
-
-```
-
-Uçtan uca (E2E) sistem gecikmesini doğrulamak için:
-
-```bash
-curl -s "http://localhost:8123/" --data-binary "
-SELECT
-    intersection_id,
-    round(avg(e2e_latency_ms), 2) AS ort_gecikme_ms,
-    round(max(e2e_latency_ms), 2) AS maks_gecikme_ms
-FROM traffic_db.system_latency_logs
-GROUP BY intersection_id
-FORMAT PrettyCompact
-"
-
-```
-
-### Adım 5: Grafana Canlı Gösterge Panelini Doğrulama
-
-1. Tarayıcınızda `http://localhost:3000` adresini açın.
-2. Kullanıcı adı **`admin`**, şifre **`admin`** bilgileriyle giriş yapın.
-3. Sol menüden **Dashboards -> Adaptive Traffic Control -> Gerçek Zamanlı Adaptif Trafik Sinyal Kontrol Paneli** sayfasına gidin.
-4. Panel üzerinde `K1`, `K2`, `K3` kavşaklarının anlık kuyruk uzunluklarının, aktif sinyal planlarının (`PLAN_LOW`, `PLAN_MEDIUM`, `PLAN_HIGH`), uçtan uca gecikme göstergesinin ve kontrol değişiklikleri zaman çizelgesinin her 2 saniyede bir canlı olarak güncellendiğini doğrulayın.
-
----
-
-## 8. Proje Dizin Yapısı
-
-```text
-adaptive-traffic-bigdata/
-├── .env                                      # Aktif senaryo, kontrol modu, seed ve bağlantı değişkenleri
-├── docker-compose.yml                        # Tüm mikroservislerin orkestrasyon tanımı
-├── run_experiments.py                        # 3 senaryo x 2 mod x 3 seed otomatik deney ve rapor üretici
-├── README.md                                 # Proje kurulum, çalıştırma ve doğrulama dokümantasyonu
-├── config/
-│   └── config.yaml                           # Harita koordinatları, Kafka topic'leri, eşik ve hysteresis ayarları
-├── sumo_net/
-│   ├── build_network.py                      # Overpass API üzerinden OSM harita indirici ve netconvert dönüştürücü
-│   ├── generate_scenarios.py                 # S1, S2 ve S3 trafik senaryoları için rota ve bozulma üretici
-│   └── generated/                            # Çalışma zamanında üretilen .rou.xml, .add.xml ve .sumocfg dosyaları
-├── clickhouse/
-│   └── init.sql                              # Zaman serisi, sinyal değişimi ve gecikme tablolarının şeması
-├── grafana/
-│   └── provisioning/
-│       ├── datasources/
-│       │   └── clickhouse.yml                # ClickHouse veri kaynağının otomatik yapılandırması
-│       └── dashboards/
-│           ├── dashboards.yml                # Dashboard sağlayıcı tanımı
-│           └── traffic_dashboard.json        # Canlı izleme panelinin JSON tanımı
-└── services/
-    ├── sumo_bridge/
-    │   ├── Dockerfile                        # SUMO + Python + TraCI konteyner tanımı
-    │   ├── entrypoint.sh                     # Harita/senaryo hazırlama ve köprü başlatma betiği
-    │   ├── bridge.py                         # TraCI telemetri üreticisi ve kapalı çevrim sinyal güncelleyici
-    │   └── requirements.txt                  # Python bağımlılıkları
-    ├── spark_processor/
-    │   ├── Dockerfile                        # Java 17 + PySpark + Kafka JAR bağımlılıkları içeren imaj
-    │   ├── stream_processor.py               # Sliding window tabanlı gerçek zamanlı trafik metrik hesaplayıcı
-    │   └── requirements.txt                  # PySpark ve ClickHouse istemci bağımlılıkları
-    └── decision_engine/
-        ├── Dockerfile                        # Karar motoru konteyner tanımı
-        ├── engine.py                         # Threshold + Hysteresis + Ardışık Pencere karar algoritması
-        └── requirements.txt                  # Kafka ve ClickHouse istemci bağımlılıkları
-
-```
-
-```
-
-```
-
-
-
-
-
-
-
-                            
+Harita © [OpenStreetMap katkıda bulunanları](https://www.openstreetmap.org/copyright), ODbL. Sorgu sınırları 40,7538–40,7572° K ve 73,9745–73,9792° B. Temel bileşenler [SUMO ve TraCI](https://sumo.dlr.de/docs/TraCI.html), [Kafka](https://kafka.apache.org/), [Spark](https://spark.apache.org/), [ClickHouse](https://clickhouse.com/), [Grafana](https://grafana.com/) ve [Docker Compose](https://docs.docker.com/compose/). Python bağımlılıkları her servisin `requirements.txt` dosyasında yer alır.

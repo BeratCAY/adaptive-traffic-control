@@ -2,8 +2,6 @@ FROM python:3.11-slim-bookworm
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV SUMO_HOME=/usr/share/sumo
-
-ENV SUMO_HOME=/usr/share/sumo
 ENV PYTHONPATH=/usr/share/sumo/tools
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

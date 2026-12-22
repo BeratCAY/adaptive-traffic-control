@@ -1,5 +1,6 @@
 map:
-  name: "Midtown_Manhattan_Madison_Ave"
+  name: "Midtown_Manhattan"
+  osm_file: "sumo_net/manhattan.osm"
   # [min_lat, min_lon, max_lat, max_lon]
   bbox: [40.7538, -73.9792, 40.7572, -73.9745]
   net_file: "sumo_net/manhattan.net.xml"
@@ -26,17 +27,21 @@ scenarios:
     surge_multiplier: 1.6
     surge_start_sec: 900
     surge_end_sec: 2700
+    disruption_intersection: "K2"
+    side_route_bias: 0.55
     disruption_enabled: true       # K2 kavsaginda serit kapanmasi aktif
     disruption_start_sec: 900
     disruption_end_sec: 2700
 
 simulation:
+  arterial_route_probability: 0.70
+  teleport_after_sec: 300
   step_length_sec: 1.0
   duration_sec: 3600
   realtime_step_delay_sec: 0.05    # Canli akis ve 10s duvar-saati penceresi icin degistirmeyin (~3.5 dk / kosu)
   waiting_time_memory_sec: 1000
   stopped_speed_threshold_mps: 0.1
-  generated_dir: "/app/sumo_net/generated"
+  generated_dir: "sumo_net/generated"
   baseline_plan: "MEDIUM"
   intersections: ["K1", "K2", "K3"]
 
@@ -72,7 +77,7 @@ decision_engine:
   consecutive_windows_required: 2
   min_control_interval_sec: 30
   hysteresis_ratio: 0.15
-  run_reset_time_drop_sec: 120.0
+  max_message_age_sec: 60
 
   # Iki katmanli kontrol: yerel aktuator katmani (mikro yesil sure dengelemesi)
   adaptive_split:
@@ -121,9 +126,8 @@ experiment:
   scenarios: ["S1", "S2", "S3"]
   modes: ["fixed", "adaptive"]
   seeds: [42, 101, 2026]
-  output_dir: "report_results"
+  output_dir: "report_results/runs"
+  drain_timeout_sec: 45
   ready_timeout_sec: 90
   settle_wait_sec: 2
   cooldown_wait_sec: 4
-
-

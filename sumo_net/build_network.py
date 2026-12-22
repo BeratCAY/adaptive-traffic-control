@@ -106,7 +106,7 @@ def get_tls_y_coord(net, tls):
     return 0.0
 
 
-def extract_network_metadata(net_file, metadata_file):
+def extract_network_metadata(net_file, metadata_file, ids=("K1", "K2", "K3")):
     net = sumolib.net.readNet(net_file)
     tls_list = net.getTrafficLights()
 
@@ -114,16 +114,15 @@ def extract_network_metadata(net_file, metadata_file):
         tls_list,
         key=lambda t: len(t.getConnections()),
         reverse=True,
-    )[:3]
+    )[:len(ids)]
 
     ranked_tls.sort(key=lambda t: get_tls_y_coord(net, t))
 
-    if len(ranked_tls) < 3:
+    if len(ids) < 3 or len(ranked_tls) < len(ids):
         raise RuntimeError(f"En az 3 sinyalize kavsak bulunamadi (Bulunan: {len(ranked_tls)}).")
 
     intersections = {}
-    for idx, tls in enumerate(ranked_tls, start=1):
-        logical_id = f"K{idx}"
+    for logical_id, tls in zip(ids, ranked_tls):
         tls_id = tls.getID()
         controlled_lanes = sorted(list({conn[0].getID() for conn in tls.getConnections()}))
         incoming_edges = sorted(list({net.getLane(l).getEdge().getID() for l in controlled_lanes}))
@@ -165,12 +164,13 @@ def extract_network_metadata(net_file, metadata_file):
 
 if __name__ == "__main__":
     cfg = load_config()
-    osm_path = "sumo_net/manhattan.osm"
+    osm_path = cfg["map"]["osm_file"]
     net_path = cfg["map"]["net_file"]
     meta_path = cfg["map"]["metadata_file"]
 
-    if not (os.path.exists(osm_path) and os.path.getsize(osm_path) > 10000):
-        download_osm(cfg["map"]["bbox"], osm_path)
     if not os.path.exists(net_path):
+        if not os.path.exists(osm_path):
+            download_osm(cfg["map"]["bbox"], osm_path)
         convert_to_sumo_net(osm_path, net_path)
-    extract_network_metadata(net_path, meta_path)
+    if not os.path.exists(meta_path):
+        extract_network_metadata(net_path, meta_path, cfg["simulation"]["intersections"])

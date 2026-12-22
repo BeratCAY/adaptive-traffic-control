@@ -1,3 +1,4 @@
+from pathlib import Path
 import json
 import os
 import time
@@ -9,7 +10,7 @@ from kafka import KafkaProducer
 from kafka.admin import KafkaAdminClient, NewTopic
 from kafka.errors import TopicAlreadyExistsError
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import avg, col, from_json, max as spark_max, sum as spark_sum, to_timestamp, window
+from pyspark.sql.functions import avg, col, count, max_by, from_json, max as spark_max, sum as spark_sum, to_timestamp, window
 from pyspark.sql.types import DoubleType, IntegerType, StringType, StructField, StructType
 
 
@@ -78,6 +79,8 @@ def connect_clickhouse(host, port, database, retries=20):
 
 
 def main():
+    ready = Path("/tmp/stream-ready")
+    ready.unlink(missing_ok=True)
     config_path = os.getenv("CONFIG_PATH", "/app/config/config.yaml")
     cfg = load_yaml(config_path)
 
@@ -124,6 +127,7 @@ def main():
     spark.sparkContext.setLogLevel("WARN")
 
     telemetry_schema = StructType([
+        StructField("run_id", StringType(), True),
         StructField("event_time", StringType(), True),
         StructField("emitted_at_ms", DoubleType(), True),
         StructField("sim_time", DoubleType(), True),
@@ -154,19 +158,22 @@ def main():
         raw_stream.select(from_json(col("value").cast("string"), telemetry_schema).alias("data"))
         .select("data.*")
         .withColumn("event_ts", to_timestamp(col("event_time")))
-        .filter(col("event_ts").isNotNull())
+        .filter(col("event_ts").isNotNull() & col("run_id").isNotNull())
     )
 
     windowed_df = (
         parsed_df.withWatermark("event_ts", watermark_delay)
         .groupBy(
             window(col("event_ts"), window_duration, slide_duration),
+            col("run_id"),
             col("scenario"),
             col("control_mode"),
             col("seed"),
             col("intersection_id"),
         )
         .agg(
+            count("*").alias("sample_count"),
+            max_by("active_plan", "sim_time").alias("active_plan"),
             avg("queue_length").alias("queue_length"),
             avg("avg_wait_time").alias("avg_wait_time"),
             avg("avg_speed").alias("avg_speed"),
@@ -179,10 +186,13 @@ def main():
         .select(
             col("window.start").alias("window_start"),
             col("window.end").alias("window_end"),
+            col("run_id"),
             col("scenario"),
             col("control_mode"),
             col("seed"),
             col("intersection_id"),
+            col("sample_count"),
+            col("active_plan"),
             col("queue_length"),
             col("avg_wait_time"),
             col("avg_speed"),
@@ -198,12 +208,18 @@ def main():
 
     def write_batch_outputs(batch_df, batch_id):
         nonlocal total_written_rows
-        rows = batch_df.collect()
+        # Bitiş iletileri yalnızca watermark ilerletir. Aynı mikro yığındaki
+        # pencereleri zaman sırasıyla işle, aksi halde ardışık onaylar atlanır.
+        rows = sorted(
+            (row for row in batch_df.collect() if row["intersection_id"] is not None),
+            key=lambda row: (row["window_end"], row["intersection_id"]),
+        )
         if not rows:
             return
 
         now_utc = datetime.now(timezone.utc)
         ch_rows = []
+        deliveries = []
 
         for r in rows:
             w_start = r["window_start"].replace(tzinfo=timezone.utc)
@@ -211,6 +227,8 @@ def main():
             speed_val = round(float(r["avg_speed"]), 3) if r["avg_speed"] is not None else 0.0
 
             metric_msg = {
+                "run_id": r["run_id"],
+                "active_plan": r["active_plan"],
                 "event_time": now_utc.isoformat(),
                 "window_start": w_start.isoformat(),
                 "window_end": w_end.isoformat(),
@@ -228,9 +246,10 @@ def main():
                 "source_emitted_at_ms": float(r["source_emitted_at_ms"] or (time.time() * 1000.0)),
             }
 
-            producer.send(windowed_topic, value=metric_msg)
+            deliveries.append(producer.send(windowed_topic, value=metric_msg))
 
             ch_rows.append([
+                r["run_id"], r["active_plan"], r["sim_time"], r["sample_count"],
                 now_utc,
                 w_start,
                 w_end,
@@ -246,11 +265,13 @@ def main():
                 metric_msg["stop_count"],
             ])
 
-        producer.flush()
+        for delivery in deliveries:
+            delivery.get(timeout=15)
         ch_client.insert(
             metrics_table,
             ch_rows,
             column_names=[
+                "run_id", "active_plan", "sim_time", "sample_count",
                 "event_time",
                 "window_start",
                 "window_end",
@@ -281,6 +302,13 @@ def main():
         .start()
     )
 
+    # start() asenkron çalışır. İlk Kafka ofseti alınmadan üreticiyi başlatma.
+    while query.isActive and query.lastProgress is None:
+        time.sleep(0.25)
+    if not query.isActive:
+        query.awaitTermination()
+        raise RuntimeError("Spark ilk pencere öncesinde durdu.")
+    ready.touch()
     print(
         f"[OK] Spark Structured Streaming pencere analizi baslatildi (append mode, "
         f"window={window_duration}, slide={slide_duration}, watermark={watermark_delay}, trigger={trigger_interval}).",

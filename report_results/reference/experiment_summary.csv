@@ -1,0 +1,7 @@
+Senaryo,Mod,Ort_Kuyruk,Ort_Bekleme_Sn,Ort_Seyahat_Sn,Throughput,Ort_Hiz_ms,Durus_Sayisi,Ort_Doluluk,Kuyruk_Iyilesme_%,Bekleme_Iyilesme_%,Seyahat_Iyilesme_%,Throughput_Degisim_%,Hiz_Degisim_%,Durus_Iyilesme_%,Doluluk_Iyilesme_%,Ort_Biten_Arac,Ort_Tamamlanmayan_Arac,Ort_Seyahat_Tumu_Sn,Ort_Hiz_Agirlikli_SUMO,Ort_Teleport,Ort_E2E_ms,P95_E2E_ms,Maks_E2E_ms,E2E_Ornek_Sayisi,Kayit_Sn,Sureklilik_%,Ort_CH_Pencere_Satiri,Toplam_Gecis,PLAN_HIGH_Gecis,SPLIT_Guncelleme
+S1,Fixed-Time,1.93,7.74,155.09,1403.0,4.05,847.0,0.0295,-,-,-,-,-,-,-,719.0,35.0,151.96,2.64,0.0,-,-,-,0,54.68,100.0,117.0,0,0,0
+S1,Adaptive,1.41,4.93,143.68,1408.7,4.75,815.7,0.0242,+26.9,+36.3,+7.4,+0.4,+17.3,+3.7,+18.0,721.3,32.7,141.09,3.31,0.0,7325.4,7494.4,7498.4,13,51.08,100.0,125.0,13,0,9
+S2,Fixed-Time,7.69,33.36,311.15,1785.7,3.13,1449.0,0.0881,-,-,-,-,-,-,-,945.7,263.7,465.85,1.54,74.3,-,-,-,0,53.63,100.0,119.0,0,0,0
+S2,Adaptive,8.67,33.93,346.27,1804.0,3.4,1565.7,0.0969,-12.7,-1.7,-11.3,+1.0,+8.6,-8.1,-10.0,948.7,261.3,508.54,1.46,89.0,8080.7,8532.8,8537.8,21,48.48,100.0,133.0,21,5,2
+S3,Fixed-Time,2.76,8.75,146.44,1929.0,3.97,1172.0,0.0397,-,-,-,-,-,-,-,1072.3,47.7,145.18,2.71,0.0,-,-,-,0,54.47,100.0,118.0,0,0,0
+S3,Adaptive,2.34,6.47,137.63,1939.7,4.61,1154.7,0.036,+15.2,+26.1,+6.0,+0.6,+16.1,+1.5,+9.3,1073.0,47.0,136.56,3.02,0.0,7851.3,8425.0,8434.3,18,49.93,100.0,129.0,18,0,18
