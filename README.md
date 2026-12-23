@@ -175,6 +175,18 @@ docker compose exec clickhouse clickhouse-client --query "SELECT run_id, scenari
 - Yerel testler için Python 3.11 ortamında `python -m pip install -r requirements-test.txt` ve `python -m unittest discover -s tests -v` çalıştırın. SUMO yürütülebilir dosyası PATH’teyse TraCI testi iki kısa simülasyon yapar. Bu testte Kafka ve ClickHouse bellek içi karşılıklarla temsil edilir.
 - Başka ağ kullanırken [yapılandırmada](config/config.yaml) OSM, ağ ve üst veri için farklı dosya yolları belirleyin. `sumo_net/build_network.py` eksik dosyaları oluşturur. Üst verideki giriş/çıkışları ve sinyal gruplarını, S3 için seçilen çok şeritli yaklaşımı ve bağlantılı rotaları kontrol edin.
 
+## Ek araçlar ve geliştirmeler
+
+Temel mimariyi ve 18 koşuluk arşiv sonuçlarını koruyarak aşağıdaki isteğe bağlı bileşenler eklenmiştir:
+
+- **Kafka / Spark DLQ ve sağlık takibi:** [config/config.yaml](config/config.yaml) içinde `traffic.dlq` topic’i tanımlanmıştır. `spark-processor` ve `decision-engine`, bozuk veya eksik alanlı mesajlarda durmak yerine kaydı `traffic.dlq` topic’ine yönlendirir ve `[DLQ]` / `[HEALTH]` sayaçlarını günlüğe yazar.
+- **Grafana sistem kartları:** [Canlı panel](grafana/provisioning/dashboards/traffic_dashboard.json) sağ sütunda ortalama karar gecikmesinin yanında **İşlenen kayıt / saniye** ve **Veri akışı sürekliliği (%)** kartlarını gösterir.
+- **S2 ablasyon karşılaştırması:** 28 s sabit, 11 s kısa sabit, `plan_only` (`ADAPTIVE_SPLIT=false`) ve tam adaptif karşılaştırma tablosu [report_results/ablation_comparison.md](report_results/ablation_comparison.md) dosyasındadır.
+- **İstatistiksel anlamlılık analizi:** `python analyze_stats.py` komutu yalnızca Python standart kütüphanesiyle eşleştirilmiş t-testi, %95 güven aralığı ve etki büyüklüğü (`Cohen d_z`) üretir. Markdown çıktısı için `--output report_results/statistical_analysis.md` ekleyebilirsiniz.
+- **Yapı testleri ve CI:** `tests/test_structure.py` dosyası yapılandırma, ClickHouse şeması, Docker Compose servisleri, Python sözdizimi ve Grafana panel çakışma kontrollerini doğrular. [GitHub Actions hattı](.github/workflows/ci.yml) her `push` ve `pull_request` işleminde testleri, arşiv doğrulamasını ve `docker compose config --quiet` kontrolünü otomatik çalıştırır.
+- **Alternatif ağ profili:** [config/config_alt.yaml](config/config_alt.yaml), Manhattan ağını ve Checkpoint dosyalarını etkilemeden farklı bir OpenStreetMap bölgesi (Kadıköy / İstanbul) için ayrılmış örnek yapılandırmadır. `$env:CONFIG_PATH = "config/config_alt.yaml"` ile `python sumo_net/build_network.py` çalıştırarak kullanılabilir.
+- **Opsiyonel koridor koordinasyonu (yeşil dalga / offset):** `decision_engine.corridor_offset` ayarı varsayılan olarak kapalıdır (`enabled: false`). Sarı fazlara dokunmadan yalnızca aktif yeşil fazı yumuşakça kaydırarak denemek için PowerShell’de `$env:CORRIDOR_OFFSET = "true"` verebilirsiniz.
+
 ## Kaynaklar
 
 Harita © [OpenStreetMap katkıda bulunanları](https://www.openstreetmap.org/copyright), ODbL. Sorgu sınırları 40,7538–40,7572° K ve 73,9745–73,9792° B. Temel bileşenler [SUMO ve TraCI](https://sumo.dlr.de/docs/TraCI.html), [Kafka](https://kafka.apache.org/), [Spark](https://spark.apache.org/), [ClickHouse](https://clickhouse.com/), [Grafana](https://grafana.com/) ve [Docker Compose](https://docs.docker.com/compose/). Python bağımlılıkları her servisin `requirements.txt` dosyasında yer alır.
