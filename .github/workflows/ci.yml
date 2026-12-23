@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  unit-tests:
+    name: Unit Tests & Archive Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install test dependencies
+        run: python -m pip install -r requirements-test.txt
+
+      - name: Syntax check Python services
+        run: |
+          python -m py_compile \
+            services/decision_engine/engine.py \
+            services/spark_processor/stream_processor.py \
+            services/sumo_bridge/bridge.py
+
+      - name: Validate Grafana dashboard JSON
+        run: python -m json.tool grafana/provisioning/dashboards/traffic_dashboard.json > /dev/null
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Verify archived experiment results
+        run: python verify_results.py
+
+  compose-validate:
+    name: Docker Compose Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml
+        run: docker compose config --quiet

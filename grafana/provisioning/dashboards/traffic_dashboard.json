@@ -164,7 +164,7 @@
         "x": 19,
         "y": 0,
         "w": 5,
-        "h": 9
+        "h": 3
       },
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -188,6 +188,120 @@
           },
           "decimals": 2,
           "noValue": "Uygulama yok"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "İşlenen kayıt / saniye",
+      "description": "Son koşuda ilk ve son pencere arasında gerçek zaman başına işlenen ham ölçüm sayısı.",
+      "gridPos": {
+        "x": 19,
+        "y": 3,
+        "w": 5,
+        "h": 3
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-traffic"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "queryType": "sql",
+          "rawSql": "WITH (SELECT argMax(run_id, window_end) FROM traffic_db.intersection_metrics WHERE run_id != '' AND $__timeFilter(window_end)) AS latest_run SELECT round(sum(sample_count) / greatest(dateDiff('millisecond', min(window_start), max(window_end)) / 1000.0, 1.0), 1) AS RPS FROM traffic_db.intersection_metrics WHERE run_id = latest_run AND run_id != '' AND $__timeFilter(window_end)",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "noValue": "Veri yok"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        },
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Veri akışı sürekliliği",
+      "description": "Son koşuda beklenen saniyelik ölçüm sayısına göre ClickHouse'a eksiksiz ulaşan kayıt oranı (%).",
+      "gridPos": {
+        "x": 19,
+        "y": 6,
+        "w": 5,
+        "h": 3
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-traffic"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "queryType": "sql",
+          "rawSql": "WITH (SELECT argMax(run_id, window_end) FROM traffic_db.intersection_metrics WHERE run_id != '' AND $__timeFilter(window_end)) AS latest_run SELECT round(least(100.0, 100.0 * sum(sample_count) / greatest(max(sim_time) * uniqExact(intersection_id), 1.0)), 1) AS Sureklilik FROM traffic_db.intersection_metrics WHERE run_id = latest_run AND run_id != '' AND $__timeFilter(window_end)",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "min": 0,
+          "max": 100,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 95
+              },
+              {
+                "color": "green",
+                "value": 99
+              }
+            ]
+          },
+          "noValue": "Veri yok"
         },
         "overrides": []
       },
