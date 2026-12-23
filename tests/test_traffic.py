@@ -37,6 +37,56 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(level(q=3.5, current="MEDIUM"), "MEDIUM")
         self.assertEqual(level(q=3), "LOW")
 
+    def test_dlq_deserialization_and_validation(self):
+        msg, err = engine.safe_deserialize_message(b'{"run_id":"r1","intersection_id":"K1"}')
+        self.assertIsNone(err)
+        self.assertEqual(msg["run_id"], "r1")
+
+        bad, err = engine.safe_deserialize_message(b"{not-json")
+        self.assertIsNone(bad)
+        self.assertIn("JSON", err)
+
+        none_msg, err = engine.safe_deserialize_message(None)
+        self.assertIsNone(none_msg)
+        self.assertIsNotNone(err)
+
+        valid_payload = {
+            "run_id": "r1",
+            "intersection_id": "K1",
+            "sim_time": 60,
+            "scenario": "S1",
+            "control_mode": "adaptive",
+            "seed": 42,
+            "active_plan": "FIXED_28",
+            "source_emitted_at_ms": 1000.0,
+            "queue_length": 2.0,
+            "avg_wait_time": 5.0,
+            "occupancy": 0.05,
+        }
+        ok, err = engine.validate_window_message(valid_payload, {"K1", "K2", "K3"})
+        self.assertTrue(ok)
+        self.assertIsNone(err)
+
+        missing = dict(valid_payload)
+        missing.pop("queue_length")
+        ok, err = engine.validate_window_message(missing, {"K1", "K2", "K3"})
+        self.assertFalse(ok)
+        self.assertIn("queue_length", err)
+
+        bad_k = dict(valid_payload, intersection_id="K9")
+        ok, err = engine.validate_window_message(bad_k, {"K1", "K2", "K3"})
+        self.assertFalse(ok)
+        self.assertIn("K9", err)
+
+        producer = Mock()
+        ack = Mock()
+        producer.send.return_value = ack
+        rec = engine.send_to_dlq(producer, "traffic.dlq", "decision-engine", b"corrupt", "bad json")
+        producer.send.assert_called_once()
+        self.assertEqual(producer.send.call_args.args[0], "traffic.dlq")
+        self.assertEqual(rec["source"], "decision-engine")
+        self.assertEqual(rec["raw_payload"], "corrupt")
+
     def test_consecutive_windows_and_minimum_interval(self):
         cfg = exp.load_experiment_config()
         cfg["decision_engine"]["min_control_interval_sec"] = 180

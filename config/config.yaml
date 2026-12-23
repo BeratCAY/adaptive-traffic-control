@@ -54,6 +54,7 @@ kafka:
     raw_telemetry: "traffic.raw.telemetry"
     windowed_metrics: "traffic.windowed.metrics"
     signal_commands: "traffic.signal.commands"
+    dead_letter_queue: "traffic.dlq"
   group_ids:
     sumo_bridge_actuator: "sumo-bridge-actuator-group"
     decision_engine: "decision-engine-group"

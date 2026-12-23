@@ -100,6 +100,7 @@ def main():
     raw_topic = kafka_cfg["topics"]["raw_telemetry"]
     windowed_topic = kafka_cfg["topics"]["windowed_metrics"]
     cmd_topic = kafka_cfg["topics"]["signal_commands"]
+    dlq_topic = kafka_cfg["topics"].get("dead_letter_queue", "traffic.dlq")
 
     app_name = spark_cfg.get("app_name", "AdaptiveTrafficWindowProcessor")
     spark_master = spark_cfg.get("master", "local[2]")
@@ -117,7 +118,7 @@ def main():
     trigger_interval = spark_cfg.get("trigger_interval", "3 seconds")
     checkpoint_location = spark_cfg.get("checkpoint_location", "/tmp/spark_checkpoints/traffic_metrics")
 
-    ensure_kafka_topics(kafka_broker, [raw_topic, windowed_topic, cmd_topic])
+    ensure_kafka_topics(kafka_broker, [raw_topic, windowed_topic, cmd_topic, dlq_topic])
     producer = connect_kafka_producer(kafka_broker)
     ch_client = connect_clickhouse(ch_host, ch_port, ch_db)
 
@@ -166,14 +167,25 @@ def main():
         .load()
     )
 
-    parsed_df = (
-        raw_stream.select(from_json(col("value").cast("string"), telemetry_schema).alias("data"))
-        .select("data.*")
+    raw_with_parsed = (
+        raw_stream.select(
+            col("value").cast("string").alias("raw_value"),
+            from_json(col("value").cast("string"), telemetry_schema).alias("data"),
+        )
+        .select("raw_value", "data.*")
         .withColumn("event_ts", to_timestamp(col("event_time")))
         .withColumn("sim_ts", to_timestamp(col("sim_event_time")))
-        .filter(col("event_ts").isNotNull() & col("sim_ts").isNotNull()
-                & col("intersection_id").isNotNull() & col("run_id").isNotNull())
     )
+
+    valid_filter = (
+        col("event_ts").isNotNull()
+        & col("sim_ts").isNotNull()
+        & col("intersection_id").isNotNull()
+        & col("run_id").isNotNull()
+    )
+
+    parsed_df = raw_with_parsed.filter(valid_filter).drop("raw_value")
+    dlq_df = raw_with_parsed.filter(~valid_filter).select("raw_value")
 
     windowed_df = (
         parsed_df.withWatermark("sim_ts", watermark_delay)
@@ -223,6 +235,31 @@ def main():
     )
 
     total_written_rows = 0
+    total_dlq_rows = 0
+
+    def write_dlq_batch(batch_df, batch_id):
+        nonlocal total_dlq_rows
+        invalid_rows = batch_df.collect()
+        if not invalid_rows:
+            return
+        now_iso = datetime.now(timezone.utc).isoformat()
+        deliveries = []
+        for row in invalid_rows:
+            raw_text = row["raw_value"] if row["raw_value"] is not None else ""
+            dlq_msg = {
+                "source": "spark-processor",
+                "reason": "Gecersiz veya eksik alanli telemetri mesaji",
+                "raw_payload": raw_text[:2000],
+                "event_time": now_iso,
+            }
+            deliveries.append(producer.send(dlq_topic, value=dlq_msg))
+        for delivery in deliveries:
+            delivery.get(timeout=5)
+        total_dlq_rows += len(invalid_rows)
+        print(
+            f"[DLQ] Spark Batch={batch_id} | DLQ={len(invalid_rows)} | ToplamDLQ={total_dlq_rows}",
+            flush=True,
+        )
 
     def write_batch_outputs(batch_df, batch_id):
         nonlocal total_written_rows
@@ -311,7 +348,7 @@ def main():
         total_written_rows += len(ch_rows)
         if batch_id % 20 == 0:
             print(
-                f"[SPARK] Batch={batch_id} | BuBatch={len(ch_rows)} | ToplamCHSatiri={total_written_rows}",
+                f"[SPARK] Batch={batch_id} | BuBatch={len(ch_rows)} | ToplamCHSatiri={total_written_rows} | DLQ={total_dlq_rows}",
                 flush=True,
             )
 
@@ -323,16 +360,24 @@ def main():
         .start()
     )
 
+    dlq_query = (
+        dlq_df.writeStream.outputMode("append")
+        .foreachBatch(write_dlq_batch)
+        .option("checkpointLocation", f"{checkpoint_location}_dlq")
+        .trigger(processingTime=trigger_interval)
+        .start()
+    )
+
     # start() asenkron çalışır. İlk Kafka ofseti alınmadan üreticiyi başlatma.
-    while query.isActive and query.lastProgress is None:
+    while query.isActive and dlq_query.isActive and (query.lastProgress is None or dlq_query.lastProgress is None):
         time.sleep(0.25)
-    if not query.isActive:
+    if not query.isActive or not dlq_query.isActive:
         query.awaitTermination()
         raise RuntimeError("Spark ilk pencere öncesinde durdu.")
     ready.touch()
     print(
         f"[OK] Spark Structured Streaming pencere analizi baslatildi (update mode, "
-        f"window={window_duration}, watermark={watermark_delay}, trigger={trigger_interval}).",
+        f"window={window_duration}, watermark={watermark_delay}, trigger={trigger_interval}, dlq={dlq_topic}).",
         flush=True,
     )
     query.awaitTermination()

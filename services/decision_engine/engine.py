@@ -30,6 +30,86 @@ def connect_kafka_producer(bootstrap_servers, retries=20):
     raise RuntimeError("Decision Engine Kafka Producer baglanamadi.")
 
 
+def safe_deserialize_message(raw_bytes):
+    """Ham Kafka baytlarını güvenli şekilde JSON sözlüğüne çevirir."""
+    if raw_bytes is None:
+        return None, "Boş mesaj gövdesi"
+    try:
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return None, f"UTF-8 çözümleme hatası: {exc}"
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return None, f"JSON ayrıştırma hatası: {exc}"
+    if not isinstance(payload, dict):
+        return None, f"Beklenen JSON nesnesi yerine {type(payload).__name__} alındı"
+    return payload, None
+
+
+REQUIRED_WINDOW_FIELDS = (
+    "run_id",
+    "intersection_id",
+    "sim_time",
+    "scenario",
+    "control_mode",
+    "seed",
+    "active_plan",
+    "source_emitted_at_ms",
+    "queue_length",
+    "avg_wait_time",
+    "occupancy",
+)
+
+
+def validate_window_message(msg, valid_intersections=None):
+    """Pencerelenmiş metrik mesajının zorunlu alanlarını doğrular."""
+    if not isinstance(msg, dict):
+        return False, "Mesaj sözlük biçiminde değil"
+    missing = [f for f in REQUIRED_WINDOW_FIELDS if msg.get(f) is None]
+    if missing:
+        return False, f"Eksik alanlar: {', '.join(missing)}"
+    if valid_intersections is not None and msg["intersection_id"] not in valid_intersections:
+        return False, f"Tanımsız kavşak kimliği: {msg['intersection_id']}"
+    try:
+        float(msg["sim_time"])
+        float(msg["source_emitted_at_ms"])
+        float(msg["queue_length"])
+        float(msg["avg_wait_time"])
+        float(msg["occupancy"])
+        int(msg["seed"])
+    except (TypeError, ValueError) as exc:
+        return False, f"Geçersiz sayısal alan: {exc}"
+    return True, None
+
+
+def build_dlq_payload(source, raw_payload, reason, event_time=None):
+    """Dead Letter Queue (traffic.dlq) için standart hata kaydı üretir."""
+    if isinstance(raw_payload, bytes):
+        raw_text = raw_payload.decode("utf-8", errors="replace")
+    elif isinstance(raw_payload, str):
+        raw_text = raw_payload
+    else:
+        raw_text = json.dumps(raw_payload, ensure_ascii=False)
+    return {
+        "source": source,
+        "reason": str(reason),
+        "raw_payload": raw_text[:2000],
+        "event_time": event_time or datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def send_to_dlq(producer, dlq_topic, source, raw_payload, reason):
+    """Hatalı mesajı servisi durdurmadan DLQ topic'ine iletir."""
+    record = build_dlq_payload(source, raw_payload, reason)
+    try:
+        producer.send(dlq_topic, value=record).get(timeout=5)
+        print(f"[DLQ] {source} -> {dlq_topic} | Neden: {reason}", flush=True)
+    except Exception as exc:
+        print(f"[ERROR] DLQ gonderimi basarisiz ({dlq_topic}): {exc}", flush=True)
+    return record
+
+
 def connect_kafka_consumer(bootstrap_servers, topic, group_id, retries=20):
     for attempt in range(1, retries + 1):
         try:
@@ -37,7 +117,7 @@ def connect_kafka_consumer(bootstrap_servers, topic, group_id, retries=20):
             consumer = KafkaConsumer(
                 topic,
                 bootstrap_servers=bootstrap_servers,
-                value_deserializer=lambda m: json.loads(m.decode("utf-8")),
+                value_deserializer=None,
                 auto_offset_reset="latest",
                 enable_auto_commit=False,
                 group_id=run_group_id,
@@ -165,6 +245,7 @@ def main():
 
     windowed_topic = kafka_cfg["topics"]["windowed_metrics"]
     cmd_topic = kafka_cfg["topics"]["signal_commands"]
+    dlq_topic = kafka_cfg["topics"].get("dead_letter_queue", "traffic.dlq")
     consumer_group_id = kafka_cfg.get("group_ids", {}).get(
         "decision_engine", "decision-engine-group"
     )
@@ -176,6 +257,8 @@ def main():
     ch_client = connect_clickhouse(ch_host, ch_port, ch_db)
 
     state = {}
+    processed_count = 0
+    dlq_count = 0
     # "latest" konumunu ilk ölçümden önce belirle.
     while not consumer.assignment():
         consumer.poll(timeout_ms=500)
@@ -183,12 +266,23 @@ def main():
         consumer.position(partition)
     ready.touch()
 
-    print(f"[OK] Decision Engine hazir | Mod: {control_mode}", flush=True)
+    print(f"[OK] Decision Engine hazir | Mod: {control_mode} | DLQ: {dlq_topic}", flush=True)
     for message in consumer:
-        msg = message.value
+        msg, parse_err = safe_deserialize_message(message.value)
+        if parse_err is not None:
+            dlq_count += 1
+            send_to_dlq(producer, dlq_topic, "decision-engine", message.value, parse_err)
+            continue
+
+        is_valid, valid_err = validate_window_message(msg, intersections)
+        if not is_valid:
+            dlq_count += 1
+            send_to_dlq(producer, dlq_topic, "decision-engine", msg, valid_err)
+            continue
+
         k_id = msg.get("intersection_id")
         run_id = msg.get("run_id")
-        if not run_id or k_id not in intersections or msg.get("control_mode") != control_mode:
+        if msg.get("control_mode") != control_mode:
             continue
         if env_scenario and msg["scenario"] != env_scenario:
             continue
@@ -209,6 +303,7 @@ def main():
         if result is None:
             continue
 
+        processed_count += 1
         action, level, plan, reason = result
         now = datetime.now(timezone.utc)
         payload = {k: msg[k] for k in ("run_id", "sim_time", "scenario", "control_mode", "seed",
@@ -219,15 +314,20 @@ def main():
         producer.send(cmd_topic, value=payload).get(timeout=15)
         if action == "SWITCH":
             previous = msg["active_plan"]
-            ch_client.insert(
-                changes_table,
-                [[run_id, now, msg["sim_time"], msg["scenario"], control_mode, msg["seed"],
-                  k_id, level, previous, plan, reason]],
-                column_names=["run_id", "event_time", "sim_time", "scenario", "control_mode",
-                              "seed", "intersection_id", "density_level", "previous_plan",
-                              "new_plan", "reason"],
-            )
+            try:
+                ch_client.insert(
+                    changes_table,
+                    [[run_id, now, msg["sim_time"], msg["scenario"], control_mode, msg["seed"],
+                      k_id, level, previous, plan, reason]],
+                    column_names=["run_id", "event_time", "sim_time", "scenario", "control_mode",
+                                  "seed", "intersection_id", "density_level", "previous_plan",
+                                  "new_plan", "reason"],
+                )
+            except Exception as exc:
+                print(f"[ERROR] ClickHouse plan kaydi yazilamadi ({k_id}): {exc}", flush=True)
             print(f"[SWITCH] t={msg['sim_time']}s | {k_id}: {previous} -> {plan} | {reason}", flush=True)
+        if processed_count % 60 == 0:
+            print(f"[HEALTH] Decision Engine | Islenen={processed_count} | DLQ={dlq_count}", flush=True)
 
 
 if __name__ == "__main__":
