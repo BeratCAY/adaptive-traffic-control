@@ -162,6 +162,20 @@ class ProjectStructureTests(unittest.TestCase):
                         )
                         occupied[coord] = p["id"]
 
+    def test_alt_config_profile_is_isolated(self):
+        alt_path = ROOT / "config" / "config_alt.yaml"
+        self.assertTrue(alt_path.is_file(), "Alternatif config profili bulunamadı")
+        with alt_path.open(encoding="utf-8") as f:
+            alt = yaml.safe_load(f)
+        self.assertEqual(set(alt.keys()), set(self.cfg.keys()))
+        self.assertEqual(set(alt["kafka"]["topics"].keys()), set(self.cfg["kafka"]["topics"].keys()))
+        # Manhattan dosyalarını ve checkpoint'ini ezmemeli
+        for key in ("osm_file", "net_file", "metadata_file"):
+            self.assertNotEqual(alt["map"][key], self.cfg["map"][key])
+        self.assertNotEqual(alt["simulation"]["generated_dir"], self.cfg["simulation"]["generated_dir"])
+        self.assertNotEqual(alt["spark"]["checkpoint_location"], self.cfg["spark"]["checkpoint_location"])
+        self.assertNotEqual(alt["experiment"]["output_dir"], self.cfg["experiment"]["output_dir"])
+
 
 if __name__ == "__main__":
     unittest.main()

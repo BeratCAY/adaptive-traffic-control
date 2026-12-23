@@ -7,8 +7,9 @@ import yaml
 import sumolib
 
 
-def load_config(config_path="config/config.yaml"):
-    with open(config_path, "r", encoding="utf-8") as f:
+def load_config(config_path=None):
+    path = config_path or os.getenv("CONFIG_PATH", "config/config.yaml")
+    with open(path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
