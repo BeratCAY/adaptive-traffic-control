@@ -89,6 +89,18 @@ decision_engine:
     blend_alpha: 0.50
     min_diff_sec: 2.0
 
+  # Opsiyonel koridor koordinasyonu (yeşil dalga / faz kayması)
+  # Varsayılan kapalıdır; mevcut temel deneyleri etkilemez.
+  # Açmak için enabled: true yapın veya CORRIDOR_OFFSET=true verin.
+  corridor_offset:
+    enabled: false
+    min_level: "MEDIUM"
+    max_adjust_sec: 5.0
+    offsets_sec:
+      K1: 0
+      K2: 6
+      K3: 12
+
 
   thresholds:
     medium:

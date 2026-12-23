@@ -140,6 +140,31 @@ class ControlTests(unittest.TestCase):
                 self.assertEqual(sum(result.values()), n*plan["green_sec"])
                 self.assertTrue(all(plan["min_green_sec"] <= t <= plan["max_green_sec"] for t in result.values()))
 
+    def test_corridor_offset_helpers(self):
+        self.assertFalse(bridge.should_apply_corridor_offset("LOW", "MEDIUM"))
+        self.assertTrue(bridge.should_apply_corridor_offset("MEDIUM", "MEDIUM"))
+        self.assertTrue(bridge.should_apply_corridor_offset("HIGH", "MEDIUM"))
+
+        # Hedefte zaten hizalı -> düzeltme 0
+        new_rem, adj = bridge.compute_corridor_offset_adjustment(
+            sim_time=60, cycle_sec=28, cur_pos_sec=4, offset_sec=0, rem_dur_sec=8, max_adjust_sec=5.0
+        )
+        self.assertEqual(adj, 0.0)
+        self.assertEqual(new_rem, 8.0)
+
+        # Büyük fark -> max_adjust_sec ile sınırlandırılmalı
+        new_rem, adj = bridge.compute_corridor_offset_adjustment(
+            sim_time=60, cycle_sec=28, cur_pos_sec=0, offset_sec=12, rem_dur_sec=10, max_adjust_sec=5.0
+        )
+        self.assertLessEqual(abs(adj), 5.0)
+        self.assertGreaterEqual(new_rem, 1.0)
+
+        # Güvenlik tabanı -> kalan süre asla 1 saniyenin altına inmemeli
+        new_rem, adj = bridge.compute_corridor_offset_adjustment(
+            sim_time=60, cycle_sec=28, cur_pos_sec=10, offset_sec=0, rem_dur_sec=2.0, max_adjust_sec=5.0
+        )
+        self.assertGreaterEqual(new_rem, 1.0)
+
     def test_clickhouse_missing_window(self):
         cfg = exp.load_experiment_config()
         cfg["experiment"]["drain_timeout_sec"] = 0

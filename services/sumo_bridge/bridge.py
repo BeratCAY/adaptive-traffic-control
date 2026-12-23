@@ -329,6 +329,70 @@ def apply_signal_plan_to_tls(
     return True, split_summary
 
 
+DENSITY_ORDER = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
+
+
+def should_apply_corridor_offset(level, min_level="MEDIUM"):
+    """Yoğunluk seviyesi koridor koordinasyonu eşiğini karşılıyorsa True döner."""
+    return DENSITY_ORDER.get(str(level).upper(), 0) >= DENSITY_ORDER.get(str(min_level).upper(), 1)
+
+
+def compute_corridor_offset_adjustment(
+    sim_time,
+    cycle_sec,
+    cur_pos_sec,
+    offset_sec,
+    rem_dur_sec,
+    max_adjust_sec=5.0,
+    min_remaining_sec=1.0,
+):
+    """Kavşağı hedef yeşil dalga faz kaymasına yaklaştırmak için güvenli süre düzeltmesi hesaplar.
+
+    Dönen değer: (yeni_kalan_sure, uygulanan_duzeltme)
+    """
+    cycle = float(cycle_sec)
+    if cycle <= 0:
+        return float(rem_dur_sec), 0.0
+    target_pos = (float(sim_time) - float(offset_sec)) % cycle
+    raw_delta = (target_pos - float(cur_pos_sec)) % cycle
+    if raw_delta > cycle / 2.0:
+        raw_delta -= cycle
+    if abs(raw_delta) < 0.5:
+        return float(rem_dur_sec), 0.0
+    cap = max(0.0, float(max_adjust_sec))
+    delta = max(-cap, min(cap, raw_delta))
+    new_rem = max(float(min_remaining_sec), float(rem_dur_sec) + delta)
+    actual_adj = new_rem - float(rem_dur_sec)
+    return new_rem, actual_adj
+
+
+def apply_corridor_offset_to_tls(tls_id, offset_sec, sim_now, max_adjust_sec=5.0):
+    """Sadece aktif yeşil fazın kalan süresini yumuşakça kaydırır; sarı fazlara dokunmaz."""
+    logics = traci.trafficlight.getAllProgramLogics(tls_id)
+    if not logics or sim_now <= 0:
+        return 0.0
+    logic = logics[0]
+    if not logic.phases:
+        return 0.0
+    cur_phase = traci.trafficlight.getPhase(tls_id)
+    if not (0 <= cur_phase < len(logic.phases)):
+        return 0.0
+    phase = logic.phases[cur_phase]
+    if "y" in phase.state.lower() or ("G" not in phase.state and "g" not in phase.state):
+        return 0.0
+    cycle_sec = sum(float(p.duration) for p in logic.phases)
+    rem_dur = max(1.0, traci.trafficlight.getNextSwitch(tls_id) - sim_now)
+    elapsed_in_phase = max(0.0, float(phase.duration) - rem_dur)
+    cur_pos = sum(float(logic.phases[i].duration) for i in range(cur_phase)) + elapsed_in_phase
+    new_rem, adj = compute_corridor_offset_adjustment(
+        sim_now, cycle_sec, cur_pos, offset_sec, rem_dur, max_adjust_sec=max_adjust_sec
+    )
+    if abs(adj) >= 0.5:
+        traci.trafficlight.setPhaseDuration(tls_id, new_rem)
+        return adj
+    return 0.0
+
+
 def open_feedback_consumer(bootstrap_servers, topic, group_id):
     consumer = KafkaConsumer(
         bootstrap_servers=bootstrap_servers,
@@ -436,6 +500,18 @@ def main():
     split_blend_alpha = float(split_cfg.get("blend_alpha", 0.5))
     split_min_diff_sec = float(split_cfg.get("min_diff_sec", 2.0))
 
+    offset_cfg = de_cfg.get("corridor_offset", {})
+    corridor_offset_enabled = bool(offset_cfg.get("enabled", False))
+    offset_override = os.getenv("CORRIDOR_OFFSET", "").strip().lower()
+    if offset_override not in ("", "true", "false"):
+        raise ValueError("CORRIDOR_OFFSET geçersiz (true/false olmalı).")
+    if offset_override:
+        corridor_offset_enabled = offset_override == "true"
+    corridor_offset_enabled = corridor_offset_enabled and control_mode == "adaptive"
+    offset_min_level = offset_cfg.get("min_level", "MEDIUM")
+    offset_max_adjust = float(offset_cfg.get("max_adjust_sec", 5.0))
+    offsets_sec = {k: float(v) for k, v in offset_cfg.get("offsets_sec", {}).items()}
+
     producer = connect_kafka_producer(kafka_broker)
     ch_client = connect_clickhouse(ch_host, ch_port, ch_db)
     feedback = open_feedback_consumer(kafka_broker, cmd_topic, actuator_group_id)
@@ -454,7 +530,7 @@ def main():
     traci.start(sumo_cmd)
     print(
         f"[OK] SUMO simulasyonu basladi: {sumocfg_path} | Mod: {control_mode} | "
-        f"AdaptiveSplit: {adaptive_split_enabled}",
+        f"AdaptiveSplit: {adaptive_split_enabled} | CorridorOffset: {corridor_offset_enabled}",
         flush=True,
     )
 
@@ -626,14 +702,16 @@ def main():
                     plan = plans_cfg[cmd["density_level"]]
                     if cmd["plan_id"] != plan["plan_id"] or switch != (previous != cmd["plan_id"]):
                         raise ValueError(f"Plan tutarsızlığı: {k_id}")
-                    if not switch and not adaptive_split_enabled:
+                    if not switch and not adaptive_split_enabled and not corridor_offset_enabled:
                         continue
-                    applied, split_info = apply_signal_plan_to_tls(
-                        info["tls_id"], plan, phase_meta_by_k[k_id], lane_history,
-                        adaptive_split=adaptive_split_enabled, force_update=switch,
-                        min_samples_for_split=min_samples_for_split, blend_alpha=split_blend_alpha,
-                        min_diff_sec=split_min_diff_sec,
-                    )
+                    applied, split_info = False, {}
+                    if switch or adaptive_split_enabled:
+                        applied, split_info = apply_signal_plan_to_tls(
+                            info["tls_id"], plan, phase_meta_by_k[k_id], lane_history,
+                            adaptive_split=adaptive_split_enabled, force_update=switch,
+                            min_samples_for_split=min_samples_for_split, blend_alpha=split_blend_alpha,
+                            min_diff_sec=split_min_diff_sec,
+                        )
                     if switch:
                         if not applied:
                             raise RuntimeError(f"TraCI planı uygulayamadı: {k_id}")
@@ -652,6 +730,15 @@ def main():
                         )
                     elif applied:
                         split_updates_count += 1
+                    if corridor_offset_enabled and should_apply_corridor_offset(cmd["density_level"], offset_min_level):
+                        adj = apply_corridor_offset_to_tls(
+                            info["tls_id"],
+                            offsets_sec.get(k_id, 0.0),
+                            sim_time,
+                            max_adjust_sec=offset_max_adjust,
+                        )
+                        if abs(adj) >= 0.5:
+                            print(f"[OFFSET] t={sim_time:g}s | {k_id}: adj={adj:+.1f}s (target={offsets_sec.get(k_id, 0.0):g}s)", flush=True)
                     if applied:
                         tag = "PLAN" if switch else "SPLIT"
                         print(f"[{tag}] t={sim_time:g}s | {k_id}: {plan['plan_id']} | Split={split_info}", flush=True)
