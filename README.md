@@ -187,6 +187,14 @@ Temel mimariyi ve 18 koşuluk arşiv sonuçlarını koruyarak aşağıdaki iste�
 - **Alternatif ağ profili:** [config/config_alt.yaml](config/config_alt.yaml), Manhattan ağını ve Checkpoint dosyalarını etkilemeden farklı bir OpenStreetMap bölgesi (Kadıköy / İstanbul) için ayrılmış örnek yapılandırmadır. `$env:CONFIG_PATH = "config/config_alt.yaml"` ile `python sumo_net/build_network.py` çalıştırarak kullanılabilir.
 - **Opsiyonel koridor koordinasyonu (yeşil dalga / offset):** `decision_engine.corridor_offset` ayarı varsayılan olarak kapalıdır (`enabled: false`). Sarı fazlara dokunmadan yalnızca aktif yeşil fazı yumuşakça kaydırarak denemek için PowerShell’de `$env:CORRIDOR_OFFSET = "true"` verebilirsiniz.
 
+### Grafana sorgularını doğrulama
+
+[Sabit ve adaptif karşılaştırma panelinde](http://localhost:3000/d/adaptive-traffic-compare) senaryo ve tohum seçin. İlk beş kart her modun en son koşusunu alır. Koşu sürerken ölçümler kısmidir. Son kart tekrarları da içerir. Eşit ağırlıklı rapor için [deney arşivini](report_results/current/experiment_summary.md) kullanın.
+
+- ClickHouse ve şema hazır olduğunda `python check_dashboards.py` iki panelin SQL sorgularını salt okunur çalıştırır. GitHub Actions aynı denetimi boş şemada uygular.
+- Ana deneyler tamamlandıktan sonra `python check_dashboards.py --require-pairs` her senaryo ve tohum için iki modun, üç kavşağın, 180 pencerenin ve 10.800 ölçümün bulunduğunu denetler. Yalnızca GitHub'daki CSV dosyalarını indirmek ClickHouse'u doldurmaz.
+- Canlı paneldeki süreklilik kartı 1 saniye adım, 60 saniye pencere ve üç kavşağa göre hesaplanır. Görünür son pencereye kadar koşunun başından itibaren kapsanan ölçümleri sayar. Dar bir zaman aralığı seçmek önceki pencereleri kayıp göstermez.
+
 ## Kaynaklar
 
 Harita © [OpenStreetMap katkıda bulunanları](https://www.openstreetmap.org/copyright), ODbL. Sorgu sınırları 40,7538–40,7572° K ve 73,9745–73,9792° B. Temel bileşenler [SUMO ve TraCI](https://sumo.dlr.de/docs/TraCI.html), [Kafka](https://kafka.apache.org/), [Spark](https://spark.apache.org/), [ClickHouse](https://clickhouse.com/), [Grafana](https://grafana.com/) ve [Docker Compose](https://docs.docker.com/compose/). Python bağımlılıkları her servisin `requirements.txt` dosyasında yer alır.

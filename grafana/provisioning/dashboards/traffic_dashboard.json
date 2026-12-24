@@ -207,7 +207,7 @@
       "id": 7,
       "type": "stat",
       "title": "İşlenen kayıt / saniye",
-      "description": "Son koşuda ilk ve son pencere arasında gerçek zaman başına işlenen ham ölçüm sayısı.",
+      "description": "Koşu başından görünür son pencerenin yazılmasına kadar gerçek saniye başına işlenen ölçüm sayısı.",
       "gridPos": {
         "x": 19,
         "y": 3,
@@ -223,7 +223,7 @@
           "refId": "A",
           "editorType": "sql",
           "queryType": "sql",
-          "rawSql": "WITH (SELECT argMax(run_id, window_end) FROM traffic_db.intersection_metrics WHERE run_id != '' AND $__timeFilter(window_end)) AS latest_run SELECT round(sum(sample_count) / greatest(dateDiff('millisecond', min(window_start), max(window_end)) / 1000.0, 1.0), 1) AS RPS FROM traffic_db.intersection_metrics WHERE run_id = latest_run AND run_id != '' AND $__timeFilter(window_end)",
+          "rawSql": "WITH (SELECT argMax(run_id, window_end) FROM traffic_db.intersection_metrics WHERE run_id != '' AND $__timeFilter(window_end)) AS latest_run SELECT round(sum(sample_count) / greatest(dateDiff('millisecond', min(window_start), max(event_time)) / 1000.0, 1.0), 1) AS RPS\nFROM traffic_db.intersection_metrics WHERE run_id = latest_run AND run_id != '' AND window_end <= (SELECT max(window_end) FROM traffic_db.intersection_metrics WHERE run_id = latest_run AND $__timeFilter(window_end)) HAVING count() > 0",
           "format": 1
         }
       ],
@@ -255,7 +255,7 @@
       "id": 8,
       "type": "stat",
       "title": "Veri akışı sürekliliği",
-      "description": "Son koşuda beklenen saniyelik ölçüm sayısına göre ClickHouse'a eksiksiz ulaşan kayıt oranı (%).",
+      "description": "Seçilen koşu başından görünür son pencereye kadar K1–K3 için alınan benzersiz pencere örneklerinin beklenen ölçümlere oranı. Varsayılan adım 1 s, pencere 60 s.",
       "gridPos": {
         "x": 19,
         "y": 6,
@@ -271,7 +271,7 @@
           "refId": "A",
           "editorType": "sql",
           "queryType": "sql",
-          "rawSql": "WITH (SELECT argMax(run_id, window_end) FROM traffic_db.intersection_metrics WHERE run_id != '' AND $__timeFilter(window_end)) AS latest_run SELECT round(least(100.0, 100.0 * sum(sample_count) / greatest(max(sim_time) * uniqExact(intersection_id), 1.0)), 1) AS Sureklilik FROM traffic_db.intersection_metrics WHERE run_id = latest_run AND run_id != '' AND $__timeFilter(window_end)",
+          "rawSql": "WITH (SELECT argMax(run_id, window_end) FROM traffic_db.intersection_metrics WHERE run_id != '' AND $__timeFilter(window_end)) AS latest_run SELECT round(100.0 * sum(observed) / nullIf(max(sim_time) * 3, 0), 1) AS Sureklilik\nFROM (\n  SELECT intersection_id, sim_time, least(max(sample_count), 60) AS observed\n  FROM traffic_db.intersection_metrics\n  WHERE run_id = latest_run AND run_id != '' AND intersection_id IN ('K1','K2','K3')\n    AND sim_time > 0 AND modulo(sim_time,60) = 0 AND window_end <= (SELECT max(window_end) FROM traffic_db.intersection_metrics WHERE run_id = latest_run AND $__timeFilter(window_end))\n  GROUP BY intersection_id, sim_time\n)",
           "format": 1
         }
       ],
@@ -321,7 +321,7 @@
       "id": 3,
       "type": "timeseries",
       "title": "Kuyruk uzunluğu · araç",
-      "description": "Son koşudaki her kavşağın kayan pencere ortalamaları.",
+      "description": "Son koşudaki her kavşağın 60 saniyelik pencere ortalamaları.",
       "gridPos": {
         "x": 0,
         "y": 9,
@@ -370,7 +370,7 @@
       "id": 4,
       "type": "timeseries",
       "title": "Ortalama bekleme · saniye",
-      "description": "Son koşudaki her kavşağın kayan pencere ortalamaları.",
+      "description": "Son koşudaki her kavşağın 60 saniyelik pencere ortalamaları.",
       "gridPos": {
         "x": 12,
         "y": 9,

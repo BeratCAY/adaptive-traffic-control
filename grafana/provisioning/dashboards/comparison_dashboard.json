@@ -78,7 +78,7 @@
       "id": 1,
       "type": "table",
       "title": "Sabit vs Adaptif özet · $scenario / tohum $seed",
-      "description": "Seçilen senaryo ve tohum için ClickHouse'taki en son sabit ve adaptif koşuların karşılaştırması. Zaman filtresinden bağımsızdır.",
+      "description": "Seçilen senaryo ve tohum için ClickHouse'taki en son sabit ve adaptif koşuların karşılaştırması. Zaman filtresinden bağımsızdır. Her modun en son ölçümleri kullanılır. Koşu sürerken sonuçlar kısmi olabilir. Karşılaştırmadan önce iki modda da 180 pencere ve 10.800 kayıt olduğunu doğrulayın.",
       "gridPos": {
         "x": 0,
         "y": 0,
@@ -94,7 +94,7 @@
           "refId": "A",
           "editorType": "sql",
           "queryType": "sql",
-          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.control_mode AS Mod, max(m.sim_time) AS Sim_sn, count() AS Pencere, round(avg(m.queue_length), 2) AS Kuyruk, round(avg(m.avg_wait_time), 2) AS Bekleme_sn, round(avg(m.avg_speed), 2) AS Hiz_ms, round(avg(m.occupancy) * 100, 2) AS Doluluk_pct, sum(m.throughput) AS Gecis, sum(m.stop_count) AS Durus, sum(m.sample_count) AS Kayit FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.run_id AND m.control_mode = r.control_mode GROUP BY m.control_mode ORDER BY m.control_mode DESC",
+          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS latest_run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.control_mode AS Mod, max(m.sim_time) AS Sim_sn, count() AS Pencere, round(avg(m.queue_length), 2) AS Kuyruk, round(avg(m.avg_wait_time), 2) AS Bekleme_sn, round(avg(m.avg_speed), 2) AS Hiz_ms, round(avg(m.occupancy) * 100, 2) AS Doluluk_pct, sum(m.throughput) AS Gecis, sum(m.stop_count) AS Durus, sum(m.sample_count) AS Kayit FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.latest_run_id AND m.control_mode = r.control_mode GROUP BY m.control_mode ORDER BY m.control_mode DESC",
           "format": 1
         }
       ],
@@ -120,7 +120,7 @@
       "id": 2,
       "type": "barchart",
       "title": "Kavşak bazında ortalama kuyruk (araç) · $scenario / tohum $seed",
-      "description": "Her kavşak için sabit ve adaptif koşuların ortalama kuyruk uzunluğu.",
+      "description": "Her kavşak için sabit ve adaptif koşuların ortalama kuyruk uzunluğu. Her modun en son ölçümleri kullanılır. Koşu sürerken sonuçlar kısmi olabilir. Karşılaştırmadan önce iki modda da 180 pencere ve 10.800 kayıt olduğunu doğrulayın.",
       "gridPos": {
         "x": 0,
         "y": 6,
@@ -136,7 +136,7 @@
           "refId": "A",
           "editorType": "sql",
           "queryType": "sql",
-          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.intersection_id AS Kavsak, round(avgIf(m.queue_length, m.control_mode = 'fixed'), 2) AS fixed, round(avgIf(m.queue_length, m.control_mode = 'adaptive'), 2) AS adaptive FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.run_id AND m.control_mode = r.control_mode GROUP BY m.intersection_id ORDER BY m.intersection_id",
+          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS latest_run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.intersection_id AS Kavsak, round(avgIf(m.queue_length, m.control_mode = 'fixed'), 2) AS fixed, round(avgIf(m.queue_length, m.control_mode = 'adaptive'), 2) AS adaptive FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.latest_run_id AND m.control_mode = r.control_mode GROUP BY m.intersection_id ORDER BY m.intersection_id",
           "format": 1
         }
       ],
@@ -164,7 +164,7 @@
       "id": 3,
       "type": "barchart",
       "title": "Kavşak bazında ortalama bekleme (sn) · $scenario / tohum $seed",
-      "description": "Her kavşak için sabit ve adaptif koşuların ortalama bekleme süresi.",
+      "description": "Her kavşak için sabit ve adaptif koşuların ortalama bekleme süresi. Her modun en son ölçümleri kullanılır. Koşu sürerken sonuçlar kısmi olabilir. Karşılaştırmadan önce iki modda da 180 pencere ve 10.800 kayıt olduğunu doğrulayın.",
       "gridPos": {
         "x": 12,
         "y": 6,
@@ -180,7 +180,7 @@
           "refId": "A",
           "editorType": "sql",
           "queryType": "sql",
-          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.intersection_id AS Kavsak, round(avgIf(m.avg_wait_time, m.control_mode = 'fixed'), 2) AS fixed, round(avgIf(m.avg_wait_time, m.control_mode = 'adaptive'), 2) AS adaptive FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.run_id AND m.control_mode = r.control_mode GROUP BY m.intersection_id ORDER BY m.intersection_id",
+          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS latest_run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.intersection_id AS Kavsak, round(avgIf(m.avg_wait_time, m.control_mode = 'fixed'), 2) AS fixed, round(avgIf(m.avg_wait_time, m.control_mode = 'adaptive'), 2) AS adaptive FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.latest_run_id AND m.control_mode = r.control_mode GROUP BY m.intersection_id ORDER BY m.intersection_id",
           "format": 1
         }
       ],
@@ -208,7 +208,7 @@
       "id": 4,
       "type": "barchart",
       "title": "Kavşak bazında ortalama hız (m/s) · $scenario / tohum $seed",
-      "description": "Her kavşak için sabit ve adaptif koşuların ortalama hızı.",
+      "description": "Her kavşak için sabit ve adaptif koşuların ortalama hızı. Her modun en son ölçümleri kullanılır. Koşu sürerken sonuçlar kısmi olabilir. Karşılaştırmadan önce iki modda da 180 pencere ve 10.800 kayıt olduğunu doğrulayın.",
       "gridPos": {
         "x": 0,
         "y": 14,
@@ -224,7 +224,7 @@
           "refId": "A",
           "editorType": "sql",
           "queryType": "sql",
-          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.intersection_id AS Kavsak, round(avgIf(m.avg_speed, m.control_mode = 'fixed'), 2) AS fixed, round(avgIf(m.avg_speed, m.control_mode = 'adaptive'), 2) AS adaptive FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.run_id AND m.control_mode = r.control_mode GROUP BY m.intersection_id ORDER BY m.intersection_id",
+          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS latest_run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.intersection_id AS Kavsak, round(avgIf(m.avg_speed, m.control_mode = 'fixed'), 2) AS fixed, round(avgIf(m.avg_speed, m.control_mode = 'adaptive'), 2) AS adaptive FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.latest_run_id AND m.control_mode = r.control_mode GROUP BY m.intersection_id ORDER BY m.intersection_id",
           "format": 1
         }
       ],
@@ -252,7 +252,7 @@
       "id": 5,
       "type": "barchart",
       "title": "Kavşak bazında toplam geçiş (throughput) · $scenario / tohum $seed",
-      "description": "Her kavşak için sabit ve adaptif koşuların toplam geçiş sayısı.",
+      "description": "Her kavşak için sabit ve adaptif koşuların toplam geçiş sayısı. Her modun en son ölçümleri kullanılır. Koşu sürerken sonuçlar kısmi olabilir. Karşılaştırmadan önce iki modda da 180 pencere ve 10.800 kayıt olduğunu doğrulayın.",
       "gridPos": {
         "x": 12,
         "y": 14,
@@ -268,7 +268,7 @@
           "refId": "A",
           "editorType": "sql",
           "queryType": "sql",
-          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.intersection_id AS Kavsak, sumIf(m.throughput, m.control_mode = 'fixed') AS fixed, sumIf(m.throughput, m.control_mode = 'adaptive') AS adaptive FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.run_id AND m.control_mode = r.control_mode GROUP BY m.intersection_id ORDER BY m.intersection_id",
+          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS latest_run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.intersection_id AS Kavsak, sumIf(m.throughput, m.control_mode = 'fixed') AS fixed, sumIf(m.throughput, m.control_mode = 'adaptive') AS adaptive FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.latest_run_id AND m.control_mode = r.control_mode GROUP BY m.intersection_id ORDER BY m.intersection_id",
           "format": 1
         }
       ],
@@ -296,7 +296,7 @@
       "id": 6,
       "type": "table",
       "title": "Tüm koşuların mod özeti · $scenario",
-      "description": "ClickHouse'ta seçili senaryoya ait tüm sabit ve adaptif koşuların genel ortalamaları.",
+      "description": "ClickHouse'ta seçili senaryoya ait tüm sabit ve adaptif koşuların genel ortalamaları. Tekrarlanan ve devam eden koşular da dahildir. Eşleştirilmiş deney ortalamaları için doğrulanmış arşivi kullanın.",
       "gridPos": {
         "x": 0,
         "y": 22,

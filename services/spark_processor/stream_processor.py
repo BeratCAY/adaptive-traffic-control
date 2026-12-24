@@ -11,7 +11,7 @@ from kafka.admin import KafkaAdminClient, NewTopic
 from kafka.errors import TopicAlreadyExistsError
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import (
-    avg, col, collect_set, count, from_json, max as spark_max, max_by,
+    avg, col, coalesce, lit, trim, least, collect_set, count, from_json, max as spark_max, max_by,
     min as spark_min, size, sum as spark_sum, to_timestamp, window,
 )
 from pyspark.sql.types import DoubleType, IntegerType, StringType, StructField, StructType
@@ -134,6 +134,9 @@ def main():
         .config("spark.sql.shuffle.partitions", shuffle_partitions)
         .config("spark.ui.enabled", "false")
         .config("spark.sql.session.timeZone", "UTC")
+        # Çok alanlı doğrulama koşulunun pencere gruplama anahtarlarına
+        # kombinasyonlar halinde yayılması ilk mikro yığını kilitleyebilir.
+        .config("spark.sql.constraintPropagation.enabled", "false")
         .getOrCreate()
     )
     spark.sparkContext.setLogLevel("WARN")
@@ -177,12 +180,22 @@ def main():
         .withColumn("sim_ts", to_timestamp(col("sim_event_time")))
     )
 
-    valid_filter = (
-        col("event_ts").isNotNull()
-        & col("sim_ts").isNotNull()
-        & col("intersection_id").isNotNull()
-        & col("run_id").isNotNull()
-    )
+    # SQL NULL değerlerinin iki filtreden de düşmesini engelle.
+    speed = col("avg_speed")
+    checks = [
+        col("event_ts").isNotNull(), col("sim_ts").isNotNull(),
+        col("intersection_id").isin(sim["intersections"]),
+        trim(col("run_id")) != "", trim(col("active_plan")) != "",
+        col("scenario").isin(list(cfg["scenarios"])),
+        col("control_mode").isin("fixed", "adaptive"), col("seed") >= 0,
+        col("sim_time").between(step_length, sim["duration_sec"]),
+        col("occupancy").between(0.0, 1.0),
+        col("throughput") >= 0, col("stop_count") >= 0,
+        speed.isNull() | ((speed >= 0) & (speed < float("inf"))),
+    ]
+    for field in ("emitted_at_ms", "queue_length", "avg_wait_time"):
+        checks.append((col(field) >= 0) & (col(field) < float("inf")))
+    valid_filter = least(*(coalesce(check, lit(False)) for check in checks))
 
     parsed_df = raw_with_parsed.filter(valid_filter).drop("raw_value")
     dlq_df = raw_with_parsed.filter(~valid_filter).select("raw_value")
@@ -372,7 +385,7 @@ def main():
     while query.isActive and dlq_query.isActive and (query.lastProgress is None or dlq_query.lastProgress is None):
         time.sleep(0.25)
     if not query.isActive or not dlq_query.isActive:
-        query.awaitTermination()
+        spark.streams.awaitAnyTermination()
         raise RuntimeError("Spark ilk pencere öncesinde durdu.")
     ready.touch()
     print(
@@ -380,7 +393,10 @@ def main():
         f"window={window_duration}, watermark={watermark_delay}, trigger={trigger_interval}, dlq={dlq_topic}).",
         flush=True,
     )
-    query.awaitTermination()
+    try:
+        spark.streams.awaitAnyTermination()
+    finally:
+        ready.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

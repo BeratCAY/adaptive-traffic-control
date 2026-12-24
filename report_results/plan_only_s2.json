@@ -1,0 +1,235 @@
+[
+  {
+    "summary": {
+      "run_id": "460aaef4a6b84a7f8d88fb0ec9b0de58",
+      "first_emitted_at_ms": 1798129783681.473,
+      "route_sha256": "950b92b17017d26d21815ff024f76542205b1e9f27e854ca5fc20eb40f4c375e",
+      "fixed_green_sec": 28,
+      "window_sim_sec": 60,
+      "adaptive_split": false,
+      "scenario": "S2",
+      "control_mode": "plan_only",
+      "seed": 42,
+      "sim_steps": 3600,
+      "departed_vehicles": 1327,
+      "arrived_vehicles": 1265,
+      "unarrived_vehicles": 62,
+      "avg_travel_time_sec": 187.85,
+      "avg_travel_time_incl_unarrived_sec": 187.86,
+      "avg_speed_weighted_mps": 3.64,
+      "throughput_total": 2423,
+      "stop_count_total": 1633,
+      "teleport_count": 0,
+      "plan_updates_count": 9,
+      "split_updates_count": 0,
+      "expected_records": 10800,
+      "acked_records": 10800,
+      "failed_records": 0,
+      "continuity_pct": 100.0,
+      "actual_records_per_sec": 108.63,
+      "wall_duration_sec": 99.42,
+      "processed_records": 10800,
+      "spark_records_per_sec": 108.65
+    },
+    "metrics": {
+      "ch_window_rows": "180",
+      "junctions": "3",
+      "distinct_windows": "180",
+      "invalid": "0",
+      "samples": "10800",
+      "avg_queue": 1.8696111069992185,
+      "avg_wait": 2.9408222190311384,
+      "avg_speed": 5.239616667562061,
+      "avg_occ": 0.03765055561800384,
+      "last_ms": "1798129883084"
+    },
+    "events": [
+      {
+        "e2e_latency_ms": 3478.701,
+        "new_plan": "PLAN_MEDIUM"
+      },
+      {
+        "e2e_latency_ms": 3494.717,
+        "new_plan": "PLAN_MEDIUM"
+      },
+      {
+        "e2e_latency_ms": 3507.261,
+        "new_plan": "PLAN_MEDIUM"
+      },
+      {
+        "e2e_latency_ms": 1667.4761,
+        "new_plan": "PLAN_LOW"
+      },
+      {
+        "e2e_latency_ms": 1675.813,
+        "new_plan": "PLAN_LOW"
+      },
+      {
+        "e2e_latency_ms": 1687.6582,
+        "new_plan": "PLAN_LOW"
+      },
+      {
+        "e2e_latency_ms": 1326.0989,
+        "new_plan": "PLAN_MEDIUM"
+      },
+      {
+        "e2e_latency_ms": 1039.81,
+        "new_plan": "PLAN_LOW"
+      },
+      {
+        "e2e_latency_ms": 955.17676,
+        "new_plan": "PLAN_MEDIUM"
+      }
+    ]
+  },
+  {
+    "summary": {
+      "run_id": "5f19d025432b40c8a1ed644e043b11a1",
+      "first_emitted_at_ms": 1798129901533.587,
+      "route_sha256": "b7a72fa9c08c02f0e811d5d552c9f94e547b0d4623631762d046c06c11acfd39",
+      "fixed_green_sec": 28,
+      "window_sim_sec": 60,
+      "adaptive_split": false,
+      "scenario": "S2",
+      "control_mode": "plan_only",
+      "seed": 101,
+      "sim_steps": 3600,
+      "departed_vehicles": 1329,
+      "arrived_vehicles": 1268,
+      "unarrived_vehicles": 61,
+      "avg_travel_time_sec": 215.92,
+      "avg_travel_time_incl_unarrived_sec": 213.7,
+      "avg_speed_weighted_mps": 3.6,
+      "throughput_total": 2497,
+      "stop_count_total": 1757,
+      "teleport_count": 1,
+      "plan_updates_count": 7,
+      "split_updates_count": 0,
+      "expected_records": 10800,
+      "acked_records": 10800,
+      "failed_records": 0,
+      "continuity_pct": 100.0,
+      "actual_records_per_sec": 125.96,
+      "wall_duration_sec": 85.74,
+      "processed_records": 10800,
+      "spark_records_per_sec": 125.97
+    },
+    "metrics": {
+      "ch_window_rows": "180",
+      "junctions": "3",
+      "distinct_windows": "180",
+      "invalid": "0",
+      "samples": "10800",
+      "avg_queue": 1.9344055556795663,
+      "avg_wait": 2.997933329289986,
+      "avg_speed": 4.9061666833029856,
+      "avg_occ": 0.03944777781855212,
+      "last_ms": "1798129987265"
+    },
+    "events": [
+      {
+        "e2e_latency_ms": 2009.4072,
+        "new_plan": "PLAN_MEDIUM"
+      },
+      {
+        "e2e_latency_ms": 2016.4731,
+        "new_plan": "PLAN_MEDIUM"
+      },
+      {
+        "e2e_latency_ms": 2025.1602,
+        "new_plan": "PLAN_MEDIUM"
+      },
+      {
+        "e2e_latency_ms": 1532.2959,
+        "new_plan": "PLAN_LOW"
+      },
+      {
+        "e2e_latency_ms": 1538.8,
+        "new_plan": "PLAN_LOW"
+      },
+      {
+        "e2e_latency_ms": 1547.406,
+        "new_plan": "PLAN_LOW"
+      },
+      {
+        "e2e_latency_ms": 1046.4858,
+        "new_plan": "PLAN_MEDIUM"
+      }
+    ]
+  },
+  {
+    "summary": {
+      "run_id": "81f42519499949ecbf28954200e7902a",
+      "first_emitted_at_ms": 1798130012424.306,
+      "route_sha256": "454535622a3b7fa339192734980f40d2e6983c7168106fe8a96625aad441a90d",
+      "fixed_green_sec": 28,
+      "window_sim_sec": 60,
+      "adaptive_split": false,
+      "scenario": "S2",
+      "control_mode": "plan_only",
+      "seed": 2026,
+      "sim_steps": 3600,
+      "departed_vehicles": 1332,
+      "arrived_vehicles": 1274,
+      "unarrived_vehicles": 58,
+      "avg_travel_time_sec": 229.53,
+      "avg_travel_time_incl_unarrived_sec": 228.05,
+      "avg_speed_weighted_mps": 3.6,
+      "throughput_total": 2445,
+      "stop_count_total": 1656,
+      "teleport_count": 1,
+      "plan_updates_count": 7,
+      "split_updates_count": 0,
+      "expected_records": 10800,
+      "acked_records": 10800,
+      "failed_records": 0,
+      "continuity_pct": 100.0,
+      "actual_records_per_sec": 124.93,
+      "wall_duration_sec": 86.45,
+      "processed_records": 10800,
+      "spark_records_per_sec": 124.93
+    },
+    "metrics": {
+      "ch_window_rows": "180",
+      "junctions": "3",
+      "distinct_windows": "180",
+      "invalid": "0",
+      "samples": "10800",
+      "avg_queue": 1.8833222266907492,
+      "avg_wait": 3.0531777723123215,
+      "avg_speed": 5.0292666441864435,
+      "avg_occ": 0.03851500007440336,
+      "last_ms": "1798130098871"
+    },
+    "events": [
+      {
+        "e2e_latency_ms": 2462.233,
+        "new_plan": "PLAN_MEDIUM"
+      },
+      {
+        "e2e_latency_ms": 2477.0469,
+        "new_plan": "PLAN_MEDIUM"
+      },
+      {
+        "e2e_latency_ms": 2489.6099,
+        "new_plan": "PLAN_MEDIUM"
+      },
+      {
+        "e2e_latency_ms": 1368.3372,
+        "new_plan": "PLAN_LOW"
+      },
+      {
+        "e2e_latency_ms": 1380.385,
+        "new_plan": "PLAN_LOW"
+      },
+      {
+        "e2e_latency_ms": 1389.4651,
+        "new_plan": "PLAN_LOW"
+      },
+      {
+        "e2e_latency_ms": 967.5049,
+        "new_plan": "PLAN_MEDIUM"
+      }
+    ]
+  }
+]

@@ -48,3 +48,13 @@ jobs:
 
       - name: Validate docker-compose.yml
         run: docker compose config --quiet
+
+      - name: Execute both Grafana dashboards against ClickHouse
+        run: |
+          docker compose up -d --wait clickhouse
+          docker compose run --rm --no-deps schema-init
+          python3 check_dashboards.py
+
+      - name: Stop CI database
+        if: always()
+        run: docker compose down

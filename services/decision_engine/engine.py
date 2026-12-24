@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import sys
 import os
 import time
 from datetime import datetime, timezone
@@ -40,7 +41,7 @@ def safe_deserialize_message(raw_bytes):
         return None, f"UTF-8 çözümleme hatası: {exc}"
     try:
         payload = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         return None, f"JSON ayrıştırma hatası: {exc}"
     if not isinstance(payload, dict):
         return None, f"Beklenen JSON nesnesi yerine {type(payload).__name__} alındı"
@@ -69,17 +70,22 @@ def validate_window_message(msg, valid_intersections=None):
     missing = [f for f in REQUIRED_WINDOW_FIELDS if msg.get(f) is None]
     if missing:
         return False, f"Eksik alanlar: {', '.join(missing)}"
+    for field in ("run_id", "scenario", "intersection_id", "active_plan", "control_mode"):
+        if not isinstance(msg[field], str) or not msg[field].strip():
+            return False, f"Geçersiz metin alanı: {field}"
     if valid_intersections is not None and msg["intersection_id"] not in valid_intersections:
         return False, f"Tanımsız kavşak kimliği: {msg['intersection_id']}"
-    try:
-        float(msg["sim_time"])
-        float(msg["source_emitted_at_ms"])
-        float(msg["queue_length"])
-        float(msg["avg_wait_time"])
-        float(msg["occupancy"])
-        int(msg["seed"])
-    except (TypeError, ValueError) as exc:
-        return False, f"Geçersiz sayısal alan: {exc}"
+    if msg["control_mode"] not in ("fixed", "adaptive"):
+        return False, "Geçersiz control_mode"
+    if type(msg["seed"]) is not int or not 0 <= msg["seed"] <= 2147483647:
+        return False, "Geçersiz seed"
+    # Sayısal metin, boolean ve sonlu olmayan değerler eşik hesabına girmemeli.
+    for field in ("sim_time", "source_emitted_at_ms", "queue_length", "avg_wait_time", "occupancy"):
+        value = msg[field]
+        if type(value) not in (float, int) or not 0 <= value <= sys.float_info.max:
+            return False, f"Geçersiz sayısal alan: {field}"
+    if msg["occupancy"] > 1:
+        return False, "Geçersiz doluluk oranı"
     return True, None
 
 
