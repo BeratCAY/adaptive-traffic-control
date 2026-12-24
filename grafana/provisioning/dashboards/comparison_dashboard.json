@@ -1,0 +1,338 @@
+{
+  "uid": "adaptive-traffic-compare",
+  "title": "Sabit vs Adaptif Karşılaştırma Paneli",
+  "tags": [
+    "traffic",
+    "comparison",
+    "clickhouse"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "10s",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "scenario",
+        "label": "Senaryo",
+        "type": "custom",
+        "query": "S1,S2,S3",
+        "current": {
+          "selected": true,
+          "text": "S2",
+          "value": "S2"
+        },
+        "options": [
+          {
+            "selected": false,
+            "text": "S1",
+            "value": "S1"
+          },
+          {
+            "selected": true,
+            "text": "S2",
+            "value": "S2"
+          },
+          {
+            "selected": false,
+            "text": "S3",
+            "value": "S3"
+          }
+        ]
+      },
+      {
+        "name": "seed",
+        "label": "Tohum",
+        "type": "custom",
+        "query": "42,101,2026",
+        "current": {
+          "selected": true,
+          "text": "42",
+          "value": "42"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "42",
+            "value": "42"
+          },
+          {
+            "selected": false,
+            "text": "101",
+            "value": "101"
+          },
+          {
+            "selected": false,
+            "text": "2026",
+            "value": "2026"
+          }
+        ]
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Sabit vs Adaptif özet · $scenario / tohum $seed",
+      "description": "Seçilen senaryo ve tohum için ClickHouse'taki en son sabit ve adaptif koşuların karşılaştırması. Zaman filtresinden bağımsızdır.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 6
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-traffic"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "queryType": "sql",
+          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.control_mode AS Mod, max(m.sim_time) AS Sim_sn, count() AS Pencere, round(avg(m.queue_length), 2) AS Kuyruk, round(avg(m.avg_wait_time), 2) AS Bekleme_sn, round(avg(m.avg_speed), 2) AS Hiz_ms, round(avg(m.occupancy) * 100, 2) AS Doluluk_pct, sum(m.throughput) AS Gecis, sum(m.stop_count) AS Durus, sum(m.sample_count) AS Kayit FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.run_id AND m.control_mode = r.control_mode GROUP BY m.control_mode ORDER BY m.control_mode DESC",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "align": "auto",
+            "minWidth": 64
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "barchart",
+      "title": "Kavşak bazında ortalama kuyruk (araç) · $scenario / tohum $seed",
+      "description": "Her kavşak için sabit ve adaptif koşuların ortalama kuyruk uzunluğu.",
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-traffic"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "queryType": "sql",
+          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.intersection_id AS Kavsak, round(avgIf(m.queue_length, m.control_mode = 'fixed'), 2) AS fixed, round(avgIf(m.queue_length, m.control_mode = 'adaptive'), 2) AS adaptive FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.run_id AND m.control_mode = r.control_mode GROUP BY m.intersection_id ORDER BY m.intersection_id",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "vertical",
+        "showValue": "auto",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "barchart",
+      "title": "Kavşak bazında ortalama bekleme (sn) · $scenario / tohum $seed",
+      "description": "Her kavşak için sabit ve adaptif koşuların ortalama bekleme süresi.",
+      "gridPos": {
+        "x": 12,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-traffic"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "queryType": "sql",
+          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.intersection_id AS Kavsak, round(avgIf(m.avg_wait_time, m.control_mode = 'fixed'), 2) AS fixed, round(avgIf(m.avg_wait_time, m.control_mode = 'adaptive'), 2) AS adaptive FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.run_id AND m.control_mode = r.control_mode GROUP BY m.intersection_id ORDER BY m.intersection_id",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "vertical",
+        "showValue": "auto",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "barchart",
+      "title": "Kavşak bazında ortalama hız (m/s) · $scenario / tohum $seed",
+      "description": "Her kavşak için sabit ve adaptif koşuların ortalama hızı.",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-traffic"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "queryType": "sql",
+          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.intersection_id AS Kavsak, round(avgIf(m.avg_speed, m.control_mode = 'fixed'), 2) AS fixed, round(avgIf(m.avg_speed, m.control_mode = 'adaptive'), 2) AS adaptive FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.run_id AND m.control_mode = r.control_mode GROUP BY m.intersection_id ORDER BY m.intersection_id",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "velocityms",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "vertical",
+        "showValue": "auto",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "barchart",
+      "title": "Kavşak bazında toplam geçiş (throughput) · $scenario / tohum $seed",
+      "description": "Her kavşak için sabit ve adaptif koşuların toplam geçiş sayısı.",
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-traffic"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "queryType": "sql",
+          "rawSql": "WITH latest_runs AS (SELECT control_mode, argMax(run_id, window_end) AS run_id FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND seed = ${seed} AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode) SELECT m.intersection_id AS Kavsak, sumIf(m.throughput, m.control_mode = 'fixed') AS fixed, sumIf(m.throughput, m.control_mode = 'adaptive') AS adaptive FROM traffic_db.intersection_metrics AS m INNER JOIN latest_runs AS r ON m.run_id = r.run_id AND m.control_mode = r.control_mode GROUP BY m.intersection_id ORDER BY m.intersection_id",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "vertical",
+        "showValue": "auto",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Tüm koşuların mod özeti · $scenario",
+      "description": "ClickHouse'ta seçili senaryoya ait tüm sabit ve adaptif koşuların genel ortalamaları.",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 24,
+        "h": 7
+      },
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-traffic"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "editorType": "sql",
+          "queryType": "sql",
+          "rawSql": "SELECT control_mode AS Mod, uniqExact(run_id) AS Kosu_Sayisi, uniqExact(seed) AS Tohum_Sayisi, round(avg(queue_length), 2) AS Ort_Kuyruk, round(avg(avg_wait_time), 2) AS Ort_Bekleme_sn, round(avg(avg_speed), 2) AS Ort_Hiz_ms, round(avg(occupancy) * 100, 2) AS Ort_Doluluk_pct, sum(throughput) AS Toplam_Gecis, sum(stop_count) AS Toplam_Durus FROM traffic_db.intersection_metrics WHERE run_id != '' AND scenario = '${scenario}' AND control_mode IN ('fixed', 'adaptive') GROUP BY control_mode ORDER BY control_mode DESC",
+          "format": 1
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "align": "auto",
+            "minWidth": 64
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      }
+    }
+  ]
+}
